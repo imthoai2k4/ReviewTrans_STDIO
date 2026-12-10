@@ -44,12 +44,12 @@ jobs:
         uses: actions/cache@v6
         with:
           path: build/tools
-          key: tools-${{ runner.os }}-v2-${{ hashFiles('scripts/build.py') }}
+          key: tools-${{ runner.os }}-v3-${{ hashFiles('scripts/build.py', 'scripts/prepare_ci_tools.py') }}
 
       - name: Gom công cụ
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: python scripts/build.py tools
+        run: python scripts/prepare_ci_tools.py
 
       - name: Chạy kiểm thử
         env:

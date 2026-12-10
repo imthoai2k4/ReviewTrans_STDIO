@@ -78,7 +78,7 @@ class LocalDataTests(unittest.TestCase):
             dll.write_bytes(b"new")
             self.assertEqual(paths.find_libmpv(), dll)
     def test_data_override_applies_to_resources_and_projects(self):
-        custom = Path(self.temp.name) / "custom"
+        custom = (Path(self.temp.name) / "custom").resolve()
         with patch.dict(os.environ, {"REVIEWTRANS_DATA_DIR": str(custom)}):
             self.assertEqual(paths.user_data_dir(), custom)
             self.assertEqual(paths.models_dir(), custom / "models")

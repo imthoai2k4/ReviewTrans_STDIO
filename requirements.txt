@@ -1,0 +1,7 @@
+PyQt6>=6.6
+requests
+openai
+google-genai
+anthropic
+python-mpv
+py7zr

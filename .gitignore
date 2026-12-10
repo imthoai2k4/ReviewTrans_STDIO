@@ -1,0 +1,32 @@
+__pycache__/
+*.pyc
+.venv/
+.venv_build/
+.idea/
+build/
+dist/
+tmp/
+bin/
+data/
+.pytest_cache/
+
+# sinh ra khi build
+release/
+/piper_local/runtime/
+reviewtrans/_build_info.py
+
+# Model weights are distributed separately from the source repository.
+*.onnx
+*.pt
+*.pth
+*.safetensors
+*.ckpt
+/asr-runtime/
+/asr-models/
+
+# Local credentials and environment overrides.
+.env
+.env.*
+!.env.example
+*.pem
+*.key

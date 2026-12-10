@@ -144,6 +144,16 @@ def write_version_files(version: str) -> Path:
 # ------------------------------------------------------------------ các bước
 
 
+def copy_piper_runtime(source: Path, target: Path) -> None:
+    def ignore(folder, names):
+        excluded = shutil.ignore_patterns("__pycache__", "*.pyc")(folder, names)
+        if Path(folder).resolve() == source.resolve():
+            excluded.add("voices")  # Keep eSpeak's own nested voices directory.
+        return excluded
+
+    shutil.copytree(source, target, dirs_exist_ok=True, ignore=ignore)
+
+
 def build_app(version: str) -> None:
     if not (TOOLS / "ffmpeg.exe").is_file():
         raise SystemExit("Thiếu build/tools/ffmpeg.exe — chạy bước 'tools' trước.")
@@ -157,8 +167,7 @@ def build_app(version: str) -> None:
         cwd=ROOT, env=env, check=True,
     )
     subprocess.run([sys.executable, str(ROOT / "scripts/prepare_piper.py")], check=True)
-    shutil.copytree(ROOT / "piper_local", DIST / "piper_local", dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    copy_piper_runtime(ROOT / "piper_local", DIST / "piper_local")
     size = sum(p.stat().st_size for p in DIST.rglob("*") if p.is_file())
     log(f"Xong sau {time.time() - started:.0f}s → {DIST} ({size / 1e6:.0f} MB)")
 

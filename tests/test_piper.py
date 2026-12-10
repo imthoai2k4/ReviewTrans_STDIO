@@ -8,13 +8,18 @@ import pytest
 
 from reviewtrans.core.config import ProviderProfile, SettingsStore, default_settings
 from reviewtrans.core.models import to_dict
+from reviewtrans.core.model_cache import cache
 from reviewtrans.core.piper import DEFAULT_VOICE, VOICES, PiperWorker, voice_id
 from reviewtrans.core.providers.tts import create_tts
 
 
 ROOT = Path(__file__).resolve().parents[1]
-with_runtime = pytest.mark.skipif(not (ROOT / "piper_local/runtime/python.exe").is_file(),
-                                  reason="Chưa tạo runtime CPU dành cho Windows")
+with_runtime = pytest.mark.skipif(
+    not (ROOT / "piper_local/runtime/python.exe").is_file()
+    or not all(cache.ready([f"piper/{voice}"], bundled=ROOT / "piper_local/voices")
+               or (ROOT / "piper_local/voices" / f"{voice}.onnx").is_file() for voice in VOICES),
+    reason="Cần runtime Windows và đủ ba giọng offline; test không tự tải model private",
+)
 
 
 def test_migrate_known_local_api_in_place(tmp_path):

@@ -41,11 +41,20 @@ def main() -> int:
     if not profile or profile.kind != "piper_local":
         profile = next((p for p in state.settings.tts_profiles if p.kind == "piper_local"), None)
     voice = profile.option("voice", piper.DEFAULT_VOICE) if profile else piper.DEFAULT_VOICE
-    warmup = run_background(lambda _progress, _stop: piper.worker.preload(voice),
-                            on_error=lambda msg: window.statusBar().showMessage(f"Piper: {msg}"))
-    app.aboutToQuit.connect(piper.worker.shutdown)
+    warmup = run_background(lambda progress, stop: piper.worker.preload(voice, progress, stop),
+                            on_error=lambda msg: window.statusBar().showMessage(f"Piper: {msg}"),
+                            on_progress=lambda _pct, msg: window.statusBar().showMessage(msg))
+
+    def shutdown():
+        warmup.stop_event.set()
+        window.pages["resources"].shutdown()
+        piper.worker.shutdown()
+
+    app.aboutToQuit.connect(shutdown)
     try:
         return app.exec()
     finally:
-        piper.worker.shutdown()
+        shutdown()
         warmup.wait()
+        for thread in window.pages["resources"].threads:
+            thread.wait()

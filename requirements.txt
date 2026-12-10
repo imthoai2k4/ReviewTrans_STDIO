@@ -5,3 +5,5 @@ google-genai
 anthropic
 python-mpv
 py7zr
+huggingface-hub>=1.33,<2
+filelock>=3.13

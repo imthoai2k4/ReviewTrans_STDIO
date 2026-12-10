@@ -10,7 +10,7 @@ import wave
 from pathlib import Path
 
 MODULES = [
-    "requests", "openai", "anthropic", "google.genai", "py7zr",
+    "requests", "openai", "anthropic", "google.genai", "py7zr", "huggingface_hub", "filelock",
     "PyQt6.QtWidgets", "PyQt6.QtMultimedia", "reviewtrans.ui.player.qt_backend",
     "reviewtrans.ui.main_window", "reviewtrans.core.pipeline.runner",
 ]
@@ -40,18 +40,22 @@ def run(output: Path, require: list[str]) -> int:
         if "libmpv" in require:
             ok = False
     result["tools"] = tool_status()
-    if "piper" in require:
-        from .core.piper import VOICES, PiperWorker
+    if "piper" in require or "piper-voice" in require:
+        from .core.piper import PiperWorker
+        from .core.model_cache import catalog
 
         worker = PiperWorker()
         try:
-            with tempfile.TemporaryDirectory(dir=output.parent) as folder:
-                for name in VOICES:
-                    path = worker.synthesize("Xin chào, đây là giọng đọc thử.", name, 1.0, Path(folder) / "test.wav")
+            worker.check_runtime()
+            result["piper"] = {"runtime": "ok", "model_catalog": list(catalog())}
+            if "piper-voice" in require:
+                with tempfile.TemporaryDirectory(dir=output.parent) as folder:
+                    path = worker.synthesize("Xin chào. Đây là giọng đọc offline.", "ngochuyennew", 1.0,
+                                             Path(folder) / "test.wav")
                     with wave.open(str(path)) as wav:
                         if wav.getnframes() == 0 or wav.getframerate() != 22050:
-                            raise ValueError(f"Âm thanh không hợp lệ: {name}")
-            result["piper"] = list(VOICES)
+                            raise ValueError("Âm thanh Piper không hợp lệ.")
+                    result["piper"]["voice"] = "ngochuyennew"
         except Exception as exc:
             result["piper"] = {"error": str(exc)}
             ok = False
@@ -74,7 +78,7 @@ def run(output: Path, require: list[str]) -> int:
             ok = False
     result["runs"] = {}
     for tool in require:
-        if tool in ("libmpv", "funasr", "piper"):
+        if tool in ("libmpv", "funasr", "piper", "piper-voice"):
             continue
         path = result["tools"].get(tool)
         if not path:

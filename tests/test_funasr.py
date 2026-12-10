@@ -135,6 +135,7 @@ def test_routing_to_worker_writes_source_srt(tmp_path, monkeypatch):
     monkeypatch.setattr(funasr, "worker_command", lambda: ["python", "worker.py"])
     monkeypatch.setattr(funasr, "models_ready", lambda: True)
     monkeypatch.setattr(funasr, "funasr_models_dir", lambda: tmp_path / "models")
+    monkeypatch.setattr(funasr, "ensure_funasr_models", lambda *_: tmp_path / "models")
 
     def transcribe(command, config, input_audio, output, *args, **kwargs):
         assert "--serve" in command
@@ -158,6 +159,7 @@ def test_worker_failure_does_not_reuse_stale_srt_or_switch_engine(tmp_path, monk
     monkeypatch.setattr(funasr, "worker_command", lambda: ["python", "worker.py"])
     monkeypatch.setattr(funasr, "models_ready", lambda: True)
     monkeypatch.setattr(funasr._FUNASR_WORKER, "transcribe", Mock(side_effect=RuntimeError("FunASR failed")))
+    monkeypatch.setattr(funasr, "ensure_funasr_models", lambda *_: tmp_path / "models")
     with pytest.raises(RuntimeError, match="FunASR"):
         funasr.run_paraformer(ctx, doc, tmp_path / "audio.wav")
     assert not (cache / "asr.srt").exists()

@@ -37,7 +37,7 @@ khởi tạo từ bản ReviewTrans hiện có cùng các thay đổi cục bộ
 
 Các bản đóng gói của kho này sẽ được đăng tại
 [Releases](https://github.com/imthoai2k4/ReviewTrans_STDIO/releases).
-Hiện GitHub Actions chạy kiểm thử; phát hành tự động sẽ được thiết lập sau bước phân phối model.
+GitHub Actions chạy kiểm thử cho mỗi thay đổi trên `main` và pull request.
 
 📖 **[Hướng dẫn sử dụng đầy đủ (có ảnh minh hoạ)](docs/huong-dan-su-dung.md)**
 
@@ -52,10 +52,16 @@ python -m venv .venv
 .venv\Scripts\python main.py
 ```
 
-Piper đã tích hợp trong app và dùng bộ chạy riêng trên Windows x64. Trước khi dùng Piper,
-chạy `.venv\Scripts\python scripts\prepare_piper.py` và đặt các cặp `.onnx` / `.onnx.json`
-vào `piper_local/voices/` như [hướng dẫn Piper](piper_local/README.md).
-Các file trọng số không nằm trong Git; kho Hugging Face sẽ được cấu hình ở bước tiếp theo.
+Piper đã tích hợp trong app và dùng bộ chạy riêng trên Windows x64. Với bản mã nguồn,
+chạy `.venv\Scripts\python scripts\prepare_piper.py` một lần trước khi dùng Piper.
+Bản đóng gói đã kèm bộ chạy này.
+
+App tự tải giọng Piper đang chọn và bộ nhận dạng khi cần từ
+[hoangthoai04/ReviewTrans-models](https://huggingface.co/hoangthoai04/ReviewTrans-models),
+kiểm tra SHA-256 và lưu để dùng offline. Kho đang **private**: trên máy mới, vào
+**Tài nguyên → Kho model → Kết nối** bằng token có quyền đọc kho, hoặc dùng phiên `hf auth login`
+đã lưu. Giọng và bộ nhận dạng đã tải không cần đăng nhập hay kết nối mạng ở các lần dùng sau.
+Xem [cơ chế tải model, đường dẫn và cài máy mới](docs/model-downloads.md).
 
 Lần đầu mở, vào trang **Tài nguyên** để tải FFmpeg, bộ Paraformer (cho tiếng Trung)
 và libmpv (player).

@@ -167,6 +167,7 @@ class MainWindow(QtWidgets.QMainWindow):
         editor.shutdown()
         tools: ToolsPage = self.pages["tools"]  # type: ignore[assignment]
         tools.shutdown()
+        self.pages["resources"].shutdown()
         self.state.jobs.shutdown()
         self.state.settings.window_state["geometry"] = bytes(self.saveGeometry().toBase64()).decode("ascii")
         self.state.settings_store.save()

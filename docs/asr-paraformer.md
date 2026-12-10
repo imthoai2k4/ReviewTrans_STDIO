@@ -117,7 +117,7 @@ Kiểm tra môi trường và model mà không mở giao diện:
 
 ```powershell
 data\funasr-runtime\python.exe scripts\funasr_worker.py --check
-data\funasr-runtime\python.exe scripts\funasr_worker.py --download --models data\models\funasr
+.venv\Scripts\python -m reviewtrans.core.model_cache funasr
 ```
 
 Khi so sánh với Whisper, dùng cùng WAV và video có bản chép đúng; đo CER cho tiếng

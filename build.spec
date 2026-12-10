@@ -11,6 +11,7 @@ version_file = os.environ.get("REVIEWTRANS_VERSION_FILE") or None
 
 datas = [(str(app_dir / "icon.ico"), "."), (str(app_dir / "icon.png"), ".")]
 datas += [(str(app_dir / "scripts" / "funasr_worker.py"), "scripts"),
+          (str(app_dir / "reviewtrans" / "model_assets.json"), "reviewtrans"),
           (str(app_dir / "requirements-asr.txt"), ".")]
 if tools_dir.is_dir():
     # để nguyên file .exe/.dll (datas) — không cho PyInstaller phân tích/sửa
@@ -19,6 +20,7 @@ if tools_dir.is_dir():
 hiddenimports = (
     collect_submodules("reviewtrans")
     + collect_submodules("google.genai")
+    + collect_submodules("huggingface_hub")
     + ["mpv", "py7zr"]
 )
 

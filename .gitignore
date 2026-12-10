@@ -9,6 +9,7 @@ tmp/
 bin/
 data/
 .pytest_cache/
+.cache/
 
 # sinh ra khi build
 release/

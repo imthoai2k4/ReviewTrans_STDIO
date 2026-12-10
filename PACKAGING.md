@@ -59,12 +59,20 @@ Xem [hướng dẫn ASR](docs/asr-paraformer.md) về CUDA, đường dẫn và 
 
 Workflow `.github/workflows/build.yml` chạy kiểm thử trên Windows khi push vào `main`,
 mở/cập nhật pull request hoặc bấm **Run workflow** trong tab Actions.
-Workflow chưa đóng gói hay tạo release tự động: các trọng số Piper không được đưa
-vào Git và nguồn tải Hugging Face sẽ được thiết lập ở bước tiếp theo.
+Workflow chưa đóng gói hay tạo release tự động. Trọng số nằm trên Hugging Face;
+app tự tải phiên bản đã khóa khi cần và giữ lại trong thư mục dữ liệu để dùng offline.
 
-Build cục bộ vẫn dùng các lệnh ở trên. Trước khi build phải có đủ ba giọng trong
-`piper_local/voices/`; xem [hướng dẫn Piper](piper_local/README.md).
-Script build tự chuẩn bị bộ chạy Python/Piper rồi sao chép `piper_local/` vào bản phát hành.
+Build cục bộ dùng các lệnh ở trên và không cần token Hugging Face hoặc file model giọng.
+Script build chuẩn bị bộ chạy Python/Piper, sao chép worker và giữ đủ dữ liệu eSpeak,
+đồng thời loại các giọng ONNX khỏi bộ cài. Catalog `reviewtrans/model_assets.json`
+được đóng gói dưới dạng dữ liệu. Bước self-check `piper` kiểm tra bộ chạy và catalog,
+không tải model. Có thể kiểm tra giọng thật bằng
+`ReviewTrans.exe --self-check voice-check.json piper-voice` sau khi kết nối Hugging Face.
+
+Trên máy nhận, vào **Tài nguyên → Kho model** để kết nối bằng token có quyền đọc kho private,
+nếu máy đó chưa có phiên `hf auth login`. Token được lưu trong kho thông tin đăng nhập
+Hugging Face của người dùng, tách khỏi settings và bản phát hành.
+Xem [hướng dẫn model](docs/model-downloads.md).
 
 Nơi phát hành của kho mới: https://github.com/imthoai2k4/ReviewTrans_STDIO/releases
 

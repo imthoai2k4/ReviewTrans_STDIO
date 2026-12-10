@@ -45,11 +45,16 @@ def main():
         try:
             if request["command"] == "shutdown":
                 return
+            if request["command"] == "ping":
+                print(json.dumps({"ok": True}), flush=True)
+                continue
             name = request["voice"]
-            if name != current:
-                model = Path(__file__).resolve().parent / "voices" / (name + ".onnx")
+            folder = Path(request.get("models_dir") or Path(__file__).resolve().parent / "voices")
+            key = (name, str(folder))
+            if key != current:
+                model = folder / (name + ".onnx")
                 voice = PiperVoice.load(model, use_cuda=False)
-                current = name
+                current = key
             reply = {"ok": True}
             if request["command"] == "synthesize":
                 reply["wav"] = synthesize(voice, request["text"], request["speed"])

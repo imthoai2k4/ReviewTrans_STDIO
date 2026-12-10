@@ -15,6 +15,7 @@ from pathlib import Path
 from ..config import asr_thread_count
 from ..models import Segment, VideoDoc
 from ..hardware import load_cached
+from .. import model_cache
 from ..paths import IS_WINDOWS, exe_dir, models_dir, resource_path, temp_dir, user_data_dir
 from ..proc import StopRequested, ToolMissing, run, run_checked, subprocess_kwargs
 from ..srt import render_srt
@@ -70,6 +71,11 @@ def models_ready() -> bool:
                for file in (".reviewtrans-complete",
                             "campplus_cn_common.bin" if name == "campplus" else "model.pt",
                             "config.yaml", "configuration.json", *required[name]))
+
+
+def ensure_funasr_models(progress=lambda *_: None, stop=None) -> Path:
+    return model_cache.cache.ensure(model_cache.ASR_MODELS, progress, stop,
+                                    bundled=exe_dir() / "asr-models")
 
 
 def worker_command() -> list[str]:
@@ -389,7 +395,14 @@ def _embedded_python(progress, stop, env) -> Path:
 def install_funasr(progress=lambda *_: None, stop=None, device: str = "auto") -> Path:
     """Install a relocatable Windows runtime; auto selects compatible NVIDIA CUDA."""
     flavor = torch_flavor(device)
+    existing = runtime_python()
+    info = runtime_info()
+    if existing.is_file() and info.get("torch_version") and (flavor == "cpu" or info.get("cuda_version")):
+        ensure_funasr_models(progress, stop)
+        return existing
     check_install_space(flavor)
+    if not models_ready():
+        model_cache.check_access(stop=stop)
     env = _install_environment()
     python = runtime_dir() / ("Scripts/python.exe" if IS_WINDOWS else "bin/python")
     if IS_WINDOWS:
@@ -419,8 +432,7 @@ def install_funasr(progress=lambda *_: None, stop=None, device: str = "auto") ->
     info = json.loads((runtime_dir() / "runtime-info.json").read_text(encoding="utf-8"))
     if device == "cuda" and not info.get("cuda_available"):
         raise RuntimeError("Đã cài PyTorch CUDA nhưng không khởi tạo được GPU. Hãy kiểm tra driver NVIDIA.")
-    _worker([*command, "--download", "--models", str(models_dir() / "funasr")],
-            lambda pct, msg: progress(50 + pct * .5, msg), stop, env=env)
+    ensure_funasr_models(lambda pct, msg: progress(50 + pct * .5, msg), stop)
     return python
 
 
@@ -478,15 +490,17 @@ def segments_from_funasr(payload: dict, duration: float = 0, *, log=None) -> lis
 
 def run_paraformer(ctx: RunContext, doc: VideoDoc, audio: Path) -> list[Segment]:
     ctx.check_stop()
-    command = worker_command()
-    if not models_ready():
-        raise ToolMissing("Chưa tải đủ Paraformer-zh + FSMN-VAD + CT-Punc + CAM++. Vào Tài nguyên → Cài bộ nhận dạng + tải model.")
+    try:
+        command = worker_command()
+    except ToolMissing:
+        install_funasr(ctx.progress, ctx.stop_event, device=ctx.settings.asr_device)
+        command = worker_command()
+    models = ensure_funasr_models(ctx.progress, ctx.stop_event)
     cache = ctx.store.cache_dir(doc.id)
     output, srt = cache / "asr.paraformer.json", cache / "asr.srt"
     output.unlink(missing_ok=True)
     srt.unlink(missing_ok=True)
     ctx.log("Nhận dạng Paraformer-zh + FSMN-VAD + CT-Punc; căn ranh giới lời thoại bằng CAM++ và timestamp gốc.")
-    models = funasr_models_dir()
     device = ctx.settings.asr_device
     threads = asr_thread_count(ctx.settings.asr_threads)
     serve_command = [*command, "--serve", "--models", str(models),

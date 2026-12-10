@@ -149,18 +149,9 @@ def test_all_four_models_and_camplus_weights_are_required(tmp_path, monkeypatch)
     assert funasr.models_ready()
 
 
-def test_downloader_includes_camplus_binary_and_completion_marker(tmp_path,monkeypatch):
-    spec = importlib.util.spec_from_file_location("worker", Path(__file__).parents[1]/"scripts/funasr_worker.py")
-    worker = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(worker)
-    def download(**kwargs):
-        folder = Path(kwargs["local_dir"])
-        folder.mkdir()
-        for filename in ("model.pt", "config.yaml", "configuration.json", "tokens.json", "seg_dict", "am.mvn"):
-            (folder/filename).write_text("test","utf-8")
-        if kwargs["repo_id"] == "funasr/campplus":
-            assert "*.bin" in kwargs["allow_patterns"]
-            (folder/"campplus_cn_common.bin").write_bytes(b"weights")
-    monkeypatch.setitem(sys.modules,"huggingface_hub",SimpleNamespace(snapshot_download=download))
-    worker.download_models(tmp_path)
-    assert (tmp_path/"campplus/.reviewtrans-complete").read_text("utf-8") == "1\n"
+def test_pinned_catalog_includes_actual_camplus_weights_and_paraformer_dictionary():
+    from reviewtrans.core.model_cache import catalog
+
+    assets = catalog()
+    assert "funasr/campplus/campplus_cn_common.bin" in {entry["path"] for entry in assets["funasr/campplus"]}
+    assert "funasr/paraformer-zh/seg_dict" in {entry["path"] for entry in assets["funasr/paraformer-zh"]}

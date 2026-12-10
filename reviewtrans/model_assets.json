@@ -1,0 +1,210 @@
+{
+  "schema_version": 1,
+  "app": "ReviewTrans Studio",
+  "app_version": "2.1.0",
+  "source_repository": "https://github.com/imthoai2k4/ReviewTrans_STDIO",
+  "created_at": "2026-12-10T13:49:33.211385+00:00",
+  "models": [
+    {
+      "id": "piper/ngochuyennew",
+      "kind": "tts",
+      "files": [
+        {
+          "path": "piper/ngochuyennew.onnx",
+          "size": 63516050,
+          "sha256": "88bc21477831dd99759cff164f0ab270e258faf435d01741f0211ff8620255e2"
+        },
+        {
+          "path": "piper/ngochuyennew.onnx.json",
+          "size": 3705,
+          "sha256": "6ce7b1bac4cf40410cd3c75fb100475306877850f5697f3d4daeeb3225410271"
+        }
+      ],
+      "provenance": "Locally supplied voice; redistribution permission unverified."
+    },
+    {
+      "id": "piper/banmai",
+      "kind": "tts",
+      "files": [
+        {
+          "path": "piper/banmai.onnx",
+          "size": 63516050,
+          "sha256": "9f599998f244511edd3df757febc0653ee94bfdbe673740f25c98c9b9b374984"
+        },
+        {
+          "path": "piper/banmai.onnx.json",
+          "size": 4855,
+          "sha256": "971f57f8d504223fee5b40d664f503cf769baf7db21f7d2ae0554a75d07de2f8"
+        }
+      ],
+      "provenance": "Locally supplied voice; redistribution permission unverified."
+    },
+    {
+      "id": "piper/maiphuong",
+      "kind": "tts",
+      "files": [
+        {
+          "path": "piper/maiphuong.onnx",
+          "size": 63516050,
+          "sha256": "3d8384d05a0569be1a0a4da12d7582e7d0500b1f55139584e70f310dac92b01b"
+        },
+        {
+          "path": "piper/maiphuong.onnx.json",
+          "size": 4855,
+          "sha256": "971f57f8d504223fee5b40d664f503cf769baf7db21f7d2ae0554a75d07de2f8"
+        }
+      ],
+      "provenance": "Locally supplied voice; redistribution permission unverified."
+    },
+    {
+      "id": "funasr/paraformer-zh",
+      "kind": "asr-component",
+      "files": [
+        {
+          "path": "funasr/paraformer-zh/am.mvn",
+          "size": 11203,
+          "sha256": "29b3c740a2c0cfc6b308126d31d7f265fa2be74f3bb095cd2f143ea970896ae5"
+        },
+        {
+          "path": "funasr/paraformer-zh/config.yaml",
+          "size": 2509,
+          "sha256": "bfd424b9f61846aac63591e96fe24d66b35f4643bddcb4b9bb759db8f987ab79"
+        },
+        {
+          "path": "funasr/paraformer-zh/configuration.json",
+          "size": 472,
+          "sha256": "b7d2917954fc547e43ad61486a5248596738cf5909907eade11e71c56f446f34"
+        },
+        {
+          "path": "funasr/paraformer-zh/model.pt",
+          "size": 880502012,
+          "sha256": "5bba782a5e9196166233b9ab12ba04cadff9ef9212b4ff6153ed9290ff679025"
+        },
+        {
+          "path": "funasr/paraformer-zh/seg_dict",
+          "size": 8287834,
+          "sha256": "59a2ef803a3f1648ad03a2e1480db1c1ee0c0d7dc4ef4dbd16cea33944329022"
+        },
+        {
+          "path": "funasr/paraformer-zh/tokens.json",
+          "size": 93676,
+          "sha256": "2b20c2b12572d682afff84ce1c8d560f67b8b32a4c1f21567411d141ed352127"
+        },
+        {
+          "path": "funasr/paraformer-zh/README.md",
+          "size": 3537,
+          "sha256": "513555aa084cc8a00e7bf1c916e659dfa9f70166ce6aaf6fe281c537bd6f1053"
+        }
+      ],
+      "upstream": {
+        "repo_id": "funasr/paraformer-zh",
+        "revision": "d7811ee3ac581fbcfdeb37c98c6ba674028433dc"
+      }
+    },
+    {
+      "id": "funasr/fsmn-vad",
+      "kind": "asr-component",
+      "files": [
+        {
+          "path": "funasr/fsmn-vad/am.mvn",
+          "size": 8033,
+          "sha256": "df189fd5f4352df84a0fd464eeab4e450a5e645665d6b38f13c832492261a739"
+        },
+        {
+          "path": "funasr/fsmn-vad/config.yaml",
+          "size": 1215,
+          "sha256": "486861ca26ddb79081663b6179cb204c6bfae71c52f04aafc48a9e9d8dde1e93"
+        },
+        {
+          "path": "funasr/fsmn-vad/configuration.json",
+          "size": 365,
+          "sha256": "7bce8867e37d55c3dd8f672695ced18077a2be199ea529a5d432d5350fc0acba"
+        },
+        {
+          "path": "funasr/fsmn-vad/model.pt",
+          "size": 1721366,
+          "sha256": "b3be75be477f0780277f3bae0fe489f48718f585f3a6e45d7dd1fbb1a4255fc5"
+        },
+        {
+          "path": "funasr/fsmn-vad/README.md",
+          "size": 2289,
+          "sha256": "bc7ed04222f932ea519e5969140a7fa14944becbbb3c0728a267c5bf9dc9c200"
+        }
+      ],
+      "upstream": {
+        "repo_id": "funasr/fsmn-vad",
+        "revision": "df20e6b30c653645fa4ff125cacfcabd1020a669"
+      }
+    },
+    {
+      "id": "funasr/ct-punc",
+      "kind": "asr-component",
+      "files": [
+        {
+          "path": "funasr/ct-punc/config.yaml",
+          "size": 812,
+          "sha256": "c5ffb25cd063ed366cb26283908dca05a08ecfef8e90bef1d498ef9ffacd7552"
+        },
+        {
+          "path": "funasr/ct-punc/configuration.json",
+          "size": 450,
+          "sha256": "7043245e6264cea789404e498a6f55a330a18585a4690d35dfe71741e6982237"
+        },
+        {
+          "path": "funasr/ct-punc/example/punc_example.txt",
+          "size": 866,
+          "sha256": "fd2b636a95cdcdcc09f3be055404025d7867343062318c13e95c378e998ef890"
+        },
+        {
+          "path": "funasr/ct-punc/model.pt",
+          "size": 1125507622,
+          "sha256": "7176cae922a872e130e6b88aef9a1153581711baf79c9124c7c95be383cd6f81"
+        },
+        {
+          "path": "funasr/ct-punc/tokens.json",
+          "size": 8280697,
+          "sha256": "89951fe0669380ed33298ee048c4a2b0ebcaaf6ee8f332d85c281c41d0f38392"
+        },
+        {
+          "path": "funasr/ct-punc/README.md",
+          "size": 2090,
+          "sha256": "caa13cf2d2b7ea4246d6da5390925d6adcb03de2805017c42d86fe53264c1d15"
+        }
+      ],
+      "upstream": {
+        "repo_id": "funasr/ct-punc",
+        "revision": "d0e55e2b8722a78b63705ff443d09c4f86e5d750"
+      }
+    },
+    {
+      "id": "funasr/campplus",
+      "kind": "asr-component",
+      "files": [
+        {
+          "path": "funasr/campplus/campplus_cn_common.bin",
+          "size": 28036335,
+          "sha256": "3388cf5fd3493c9ac9c69851d8e7a8badcfb4f3dc631020c4961371646d5ada8"
+        },
+        {
+          "path": "funasr/campplus/config.yaml",
+          "size": 537,
+          "sha256": "17342041bd5b22f6fd7e32f6e7a267b0bf65f018c0a721bada6547e3d28fbfc9"
+        },
+        {
+          "path": "funasr/campplus/configuration.json",
+          "size": 581,
+          "sha256": "6f7acaf1e81ca121f4a3c71b6ddb66beec24350a3ef330e2c846f17829176a8f"
+        },
+        {
+          "path": "funasr/campplus/README.md",
+          "size": 2020,
+          "sha256": "c6025ccc42e290640f44e06f0742c584b99afe738bb819d74889330c692446f9"
+        }
+      ],
+      "upstream": {
+        "repo_id": "funasr/campplus",
+        "revision": "e4b6ede7ce16997aff4ae69fbca1f0175e2afede"
+      }
+    }
+  ]
+}

@@ -60,30 +60,6 @@ def load_models(args) -> dict:
             "campplus_model": campplus_model}
 
 
-def download_models(root: Path) -> None:
-    from huggingface_hub import snapshot_download
-
-    for i, name in enumerate(MODELS):
-        event(5 + i * 22, f"Tải funasr/{name} từ Hugging Face…")
-        target = root / name
-        snapshot_download(
-            repo_id=f"funasr/{name}", revision="main", local_dir=str(target),
-            allow_patterns=["*.pt", "*.bin", "*.yaml", "*.json", "*.mvn", "*.txt", "seg_dict", "jieba_usr_dict"],
-        )
-        weights = "campplus_cn_common.bin" if name == "campplus" else "model.pt"
-        for filename in (weights, "config.yaml", "configuration.json"):
-            if not (target / filename).is_file():
-                raise RuntimeError(f"Model {name} thiếu {filename}.")
-        # The ASR tokenizer requires the extensionless seg_dict dictionary.
-        required = {"paraformer-zh": ("seg_dict", "tokens.json", "am.mvn"),
-                    "ct-punc": ("tokens.json",), "fsmn-vad": ("am.mvn",), "campplus": ()}
-        for filename in required[name]:
-            if not (target / filename).is_file():
-                raise RuntimeError(f"Model {name} thiếu {filename}.")
-        (target / ".reviewtrans-complete").write_text("1\n", encoding="utf-8")
-    event(100, "Đã tải Paraformer-zh + FSMN-VAD + CT-Punc + CAM++")
-
-
 def voice_boundaries(result, samples, models, device, threads, model=None):
     """Compare short voice windows at pauses and punctuation boundaries.
 
@@ -235,7 +211,6 @@ def main() -> int:
         sys.stderr.reconfigure(encoding="utf-8", errors="replace", line_buffering=True)
     parser = argparse.ArgumentParser()
     parser.add_argument("--check", action="store_true")
-    parser.add_argument("--download", action="store_true")
     parser.add_argument("--serve", action="store_true")
     parser.add_argument("--models", type=Path)
     parser.add_argument("--input", type=Path)
@@ -264,9 +239,6 @@ def main() -> int:
         return 0
     if not args.models:
         parser.error("--models is required")
-    if args.download:
-        download_models(args.models)
-        return 0
     if args.serve:
         return serve(args)
     if not args.input or not args.output:

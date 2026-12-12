@@ -25,7 +25,7 @@ class BatchPresetBar(QtWidgets.QWidget):
         self.combo = ComboBox()
         self.combo.setSizeAdjustPolicy(QtWidgets.QComboBox.SizeAdjustPolicy.AdjustToMinimumContentsLengthWithIcon)
         self.combo.setMinimumContentsLength(16)
-        self.combo.setToolTip("Chọn mẫu để nạp âm thanh, phụ đề và layer vào cả ba tab.")
+        self.combo.setToolTip("Nạp âm thanh, phụ đề, layer và cấu hình xuất của mẫu.")
         row.addWidget(self.combo, 1)
         self.create_button = push_button("Lưu mẫu mới…", self._create)
         self.update_button = push_button("Cập nhật mẫu", self._update)
@@ -77,7 +77,7 @@ class BatchPresetBar(QtWidgets.QWidget):
             message = "Project có chỉnh sửa riêng. Chọn Quản lý → Nạp lại bản đã lưu để lấy cấu hình từ mẫu."
         self.note.setText(message or (
             "Chọn “Cập nhật mẫu” để lưu thay đổi cho các project sau."
-            if self.active else "Chọn “Lưu mẫu mới” để dùng lại âm thanh, phụ đề và layer ở project khác."
+            if self.active else "Chọn “Lưu mẫu mới” để dùng lại các cài đặt ở project khác."
         ))
 
     def _replace(self, settings: BatchSettings) -> None:
@@ -87,7 +87,7 @@ class BatchPresetBar(QtWidgets.QWidget):
     def _choose(self) -> None:
         key = self.combo.value()
         if self.read() != self.baseline and not confirm(
-            self, "Đổi mẫu", "Bỏ các chỉnh sửa chưa lưu trong cả ba tab để nạp cấu hình khác?"
+            self, "Đổi mẫu", "Bỏ các chỉnh sửa chưa lưu trong cả bốn tab để nạp cấu hình khác?"
         ):
             self._refresh()
             return
@@ -96,7 +96,7 @@ class BatchPresetBar(QtWidgets.QWidget):
         self._refresh()
 
     def _reload(self) -> None:
-        if confirm(self, "Nạp lại mẫu", "Thay nội dung cả ba tab bằng bản mẫu đã lưu gần nhất?"):
+        if confirm(self, "Nạp lại mẫu", "Thay nội dung cả bốn tab bằng bản mẫu đã lưu gần nhất?"):
             self._replace(self.library.get(self.active))
             self._refresh()
 
@@ -117,7 +117,7 @@ class BatchPresetBar(QtWidgets.QWidget):
 
     def _update(self) -> None:
         name = self.library.items[self.active].preset_name
-        if confirm(self, "Cập nhật mẫu", f"Ghi đè mẫu “{name}” bằng cài đặt của cả ba tab? Các project khác vẫn giữ bản riêng."):
+        if confirm(self, "Cập nhật mẫu", f"Ghi đè mẫu “{name}” bằng cài đặt của cả bốn tab? Các project khác vẫn giữ bản riêng."):
             self._save(self.read(), name, self.active)
 
     def _duplicate(self) -> None:

@@ -231,6 +231,41 @@ class VideoTemplate:
 
 
 @dataclass
+class RenderSettings:
+    video_codec: str = "auto"
+    crf: int = 20
+    preset: str = "medium"
+    audio_bitrate: str = "192k"
+    hwaccel_decode: bool = False
+    container: str = "mp4"
+    mode: str = "quality"
+    source_percent: int = 100
+    target_mb: float = 20.0
+    bitrate: int = 2000
+    min_bitrate: int = 0
+    max_bitrate: int = 0
+    resolution: str = "source"
+    width: int = 1920
+    height: int = 1080
+    keep_aspect: bool = True
+    no_upscale: bool = True
+    fps: str = "source"
+    prefer_gpu: bool = True
+    two_pass: bool = False
+    retry_oversize: bool = False
+    tolerance: int = 10
+    audio_codec: str = "aac"
+    audio_channels: int = 2
+    sample_rate: int = 48000
+
+    @property
+    def codec(self) -> str:
+        if not self.prefer_gpu and self.video_codec in ("auto", "auto_hevc"):
+            return "libx265" if self.video_codec == "auto_hevc" else "libx264"
+        return self.video_codec
+
+
+@dataclass
 class BatchSettings:
     """Cài đặt âm gốc, phụ đề và layer dùng khi chạy hàng loạt."""
 
@@ -244,6 +279,7 @@ class BatchSettings:
     preview_aspect: str = "16:9"
     preset_id: str = ""
     preset_name: str = ""
+    render: RenderSettings | None = None  # None: theo cài đặt ứng dụng
 
     @classmethod
     def from_template(cls, template: VideoTemplate) -> BatchSettings:

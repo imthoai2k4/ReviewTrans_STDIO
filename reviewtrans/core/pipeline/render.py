@@ -10,7 +10,8 @@ from ..ass import build_ass
 from ..bytevc2 import normalize_mp4
 from ..config import RenderSettings
 from ..geometry import layer_rect
-from ..hardware import EncoderConfig, detect, load_cached, probe_encoder, quality_args, resolve_encoder
+from ..encoding import Rate, audio_args, dimensions, encode_passes, fps_filter, mux_args, rate_for, retry_bitrate, video_args
+from ..hardware import EncoderConfig, detect, load_cached, probe_encoder, resolve_encoder
 from ..paths import fonts_dir
 from ..models import LAYER_BLUR, LAYER_IMAGE, LAYER_TEXT, Layer, Segment, VideoDoc, clone
 from ..proc import parse_progress_time, require_tool, run
@@ -27,6 +28,7 @@ class RenderPlan:
     output: Path
     graph: str = ""
     inputs: list[str] = field(default_factory=list)
+    rate: Rate = field(default_factory=Rate)
 
 
 def _enable(layer: Layer, duration: float, offset: float) -> str:
@@ -152,6 +154,8 @@ def build_render_plan(
     text_raster_fn=None,
     encoder: EncoderConfig | None = None,
     hwaccel_decode: bool | None = None,
+    bitrate_override: int = 0,
+    source_bytes: int | None = None,
 ) -> RenderPlan:
     """Dịch mô hình timeline thành lệnh ffmpeg. `start/length` dùng cho xuất thử một đoạn."""
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -160,7 +164,7 @@ def build_render_plan(
     offset = start
 
     if encoder is None:
-        encoder = resolve_encoder(render.video_codec, load_cached())[0]
+        encoder = resolve_encoder(render.codec, load_cached())[0]
     ffmpeg = Path(encoder.ffmpeg) if encoder.ffmpeg else require_tool("ffmpeg")
     if hwaccel_decode is None:
         hwaccel_decode = render.hwaccel_decode
@@ -188,6 +192,18 @@ def build_render_plan(
         counter += 1
         return f"[v{counter}]"
 
+    target = dimensions(render, width, height)
+    filters = []
+    if target != (width, height):
+        width, height = target
+        filters += [f"scale={width}:{height}", "setsar=1"]
+    fps = fps_filter(render, doc.fps)
+    if fps:
+        filters.append(fps)
+    if filters:
+        label = next_label()
+        parts.append(f"{current}{','.join(filters)}{label}")
+        current = label
     if doc.flip_horizontal:
         label = next_label()
         parts.append(f"{current}hflip{label}")
@@ -240,23 +256,28 @@ def build_render_plan(
     command += filter_script_args(work_dir, "render_graph.txt", graph)
     command += ["-map", "[vout]"]
     if audio_index is not None:
-        command += ["-map", f"{audio_index}:a", "-c:a", "aac", "-b:a", render.audio_bitrate]
+        command += ["-map", f"{audio_index}:a", *audio_args(render)]
     elif doc.has_audio and doc.tracks.original_audio and doc.audio.original_mode != "mute":
         command += [
             "-map", "0:a:0?", "-af", original_volume_filter(doc.audio, []),
-            "-c:a", "aac", "-b:a", render.audio_bitrate,
+            *audio_args(render),
         ]
     else:
         command += ["-an"]
 
-    command += ["-c:v", encoder.codec, *quality_args(encoder.codec, render.crf, render.preset), *encoder.args]
-    command += ["-shortest", "-movflags", "+faststart", str(output)]
-    return RenderPlan(command=command, cwd=work_dir, duration=duration, output=output, graph=graph, inputs=inputs)
+    if source_bytes is None and render.mode == "source":
+        source_bytes = Path(doc.source_path).stat().st_size
+    fraction = min(1.0, duration / doc.duration) if length is not None and doc.duration else 1.0
+    rate = rate_for(render, duration, source_bytes or 0, "-an" not in command, fraction)
+    command += ["-c:v", encoder.codec, *video_args(render, encoder.codec, bitrate_override or rate.kbps), *encoder.args]
+    command += ["-shortest", *mux_args(output), str(output)]
+    return RenderPlan(command=command, cwd=work_dir, duration=duration, output=output, graph=graph, inputs=inputs, rate=rate)
 
 
 def output_path(ctx: RunContext, doc: VideoDoc, suffix: str = "") -> Path:
     folder = ctx.store.output_dir(ctx.project)
-    return folder / f"{slugify(doc.name)}{suffix}.mp4"
+    extension = "mkv" if ctx.settings.render.container == "mkv" else "mp4"
+    return folder / f"{slugify(doc.name)}{suffix}.{extension}"
 
 
 def choose_encoder(ctx: RunContext, exclude: set[str] | None = None) -> tuple[EncoderConfig, bool]:
@@ -264,15 +285,15 @@ def choose_encoder(ctx: RunContext, exclude: set[str] | None = None) -> tuple[En
     Bộ nào chạy thử lỗi được thêm vào `exclude` (chỉ cho lần xuất này — lỗi driver thường chập chờn)."""
     exclude = set() if exclude is None else exclude
     render = ctx.settings.render
-    if render.video_codec in ("libx264", "libx265"):
-        return resolve_encoder(render.video_codec, None)[0], render.hwaccel_decode
+    if render.codec in ("libx264", "libx265"):
+        return resolve_encoder(render.codec, None)[0], render.hwaccel_decode
     info = load_cached()
     if info is None:
         ctx.progress(0, "Dò bộ mã hoá GPU")
         info = detect(log=ctx.log)
     ffmpeg = require_tool("ffmpeg")
     while True:
-        encoder, note = resolve_encoder(render.video_codec, info, exclude)
+        encoder, note = resolve_encoder(render.codec, info, exclude)
         if note:
             ctx.log(note)
         if not encoder.hardware:
@@ -320,7 +341,8 @@ def run_render(
             mix_audio = run_mix(ctx, doc, segments)
         source_doc = replace(doc, source_path=str(normalized)) if bytevc2 else doc
         staged = Path(staging) / output.name
-        _encode(ctx, source_doc, segments, mix_audio, start, length, work_dir, staged, cpu_decode=bytevc2)
+        _encode(ctx, source_doc, segments, mix_audio, start, length, work_dir, staged, cpu_decode=bytevc2,
+                source_bytes=Path(doc.source_path).stat().st_size if ctx.settings.render.mode == "source" else 0)
         ctx.check_stop()
         if length is None:
             from ..srt import render_srt
@@ -340,23 +362,30 @@ def run_render(
 
 def _encode(
     ctx: RunContext, doc: VideoDoc, segments: list[Segment], mix_audio: Path | None,
-    start: float, length: float | None, work_dir: Path, output: Path, *, cpu_decode: bool,
+    start: float, length: float | None, work_dir: Path, output: Path, *, cpu_decode: bool, source_bytes: int,
 ) -> None:
     from ..raster import image_size, render_text_layer_png
 
     ctx.check_stop()
     excluded: set[str] = set()
     encoder, hwaccel = choose_encoder(ctx, excluded)
+    render = ctx.settings.render
+    override = 0
 
     def plan_for(config: EncoderConfig, hw_decode: bool) -> RenderPlan:
         return build_render_plan(
             doc, segments, ctx.settings.render, work_dir, output, mix_audio, start, length,
             image_size_fn=image_size, text_raster_fn=render_text_layer_png, encoder=config, hwaccel_decode=hw_decode,
+            bitrate_override=override, source_bytes=source_bytes,
         )
 
     hwaccel = hwaccel and not cpu_decode
     plan = plan_for(encoder, hwaccel)
     ctx.log("Filter: " + plan.graph[:2000])
+    if plan.rate.kbps:
+        ctx.log(f"Bitrate video {plan.rate.kbps} kbps · dự kiến {plan.rate.estimated / 1e6:.2f} MB")
+    if plan.rate.limited:
+        ctx.log("Đã điều chỉnh bitrate theo giới hạn đã chọn. Dung lượng có thể khác mục tiêu.")
 
     def execute(plan: RenderPlan) -> tuple[int, list[str]]:
         errors: list[str] = []
@@ -364,7 +393,8 @@ def _encode(
         def collect(line: str) -> None:
             if line.startswith("out_time=") and plan.duration > 0:
                 seconds = parse_progress_time(line.split("=", 1)[1])
-                ctx.progress(min(99.0, seconds * 100.0 / plan.duration), f"Xuất video {seconds:.0f}/{plan.duration:.0f}s")
+                pct = (index + min(1.0, seconds / plan.duration)) * 100 / len(passes)
+                ctx.progress(min(99.0, pct), f"{stage} {seconds:.0f}/{plan.duration:.0f}s")
             field, separator, _ = line.partition("=")
             if line and (not separator or not field.replace("_", "").isalnum()) and len(errors) < 20:
                 errors.append(line)
@@ -372,15 +402,44 @@ def _encode(
         output.unlink(missing_ok=True)
         decoder = "GPU" if hwaccel else "CPU"
         ctx.log(f"FFmpeg: giải mã {decoder}, xử lý hình/âm thanh bằng CPU, mã hoá {encoder.codec}.")
-        return run(plan.command, stop_event=ctx.stop_event, cwd=plan.cwd, line_cb=collect), errors
+        passes = encode_passes(plan.command, render, encoder.codec)
+        for index, command in enumerate(passes):
+            ctx.check_stop()
+            stage = "Nén lại" if override else "Xuất video"
+            if len(passes) > 1:
+                stage += f" · lượt {index + 1}/2"
+            code = run(command, stop_event=ctx.stop_event, cwd=plan.cwd, line_cb=collect)
+            if code:
+                return code, errors
+        return 0, errors
 
     retries: dict[str, int] = {}
+    first = output.with_name("first-" + output.name)
     while True:
         code, errors = execute(plan)
+        ctx.check_stop()
         if code == 0 and output.is_file() and output.stat().st_size:
+            size = output.stat().st_size
+            lower = retry_bitrate(render, plan.rate, size)
+            if not override and lower:
+                ctx.log(f"Tệp {size / 1e6:.2f} MB vượt ngưỡng. Nén lại từ nguồn một lần ở {lower} kbps.")
+                output.replace(first)
+                override = lower
+                plan = plan_for(encoder, hwaccel)
+                continue
+            if override and first.stat().st_size < size:
+                first.replace(output)
+            final_size = output.stat().st_size
+            ctx.log(f"Dung lượng xuất {final_size / 1e6:.2f} MB")
+            if plan.rate.target and final_size > plan.rate.target * (1 + render.tolerance / 100):
+                ctx.log("Dung lượng vượt ngưỡng mục tiêu. Hãy giảm bitrate tối thiểu, âm thanh hoặc độ phân giải.")
             return
         for line in errors:
             ctx.log(line)
+        if override:
+            ctx.log("Nén lại không thành công. Đã giữ bản xuất đầu tiên.")
+            first.replace(output)
+            return
         if hwaccel:
             hwaccel = False
             ctx.log(f"Thử lại với giải mã CPU và mã hoá {encoder.codec}.")

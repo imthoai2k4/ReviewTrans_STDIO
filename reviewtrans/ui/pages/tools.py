@@ -8,9 +8,9 @@ from pathlib import Path
 from PyQt6 import QtCore, QtWidgets
 
 from ...core.config import RenderSettings
-from ...core.hardware import EncoderConfig, load_cached, probe_encoder, quality_args, resolve_encoder
+from ...core.encoding import audio_args, dimensions, encode_passes, fps_filter, mux_args, rate_for, retry_bitrate, video_args
+from ...core.hardware import EncoderConfig, load_cached, probe_encoder, resolve_encoder
 from ...core.models import Layer, VideoDoc, clone
-from ...core.paths import temp_dir
 from ...core.pipeline.mix import filter_script_args
 from ...core.pipeline.render import apply_layer_filters
 from ...core.proc import MediaInfo, parse_progress_time, probe, require_tool, run
@@ -37,12 +37,12 @@ def _fmt_time(seconds: float) -> str:
 
 
 def _pick_merge_encoder(render: RenderSettings, ffmpeg: Path, log, excluded: set[str] | None = None) -> EncoderConfig:
-    if render.video_codec in ("libx264", "libx265"):
-        return resolve_encoder(render.video_codec, None)[0]
+    if render.codec in ("libx264", "libx265"):
+        return resolve_encoder(render.codec, None)[0]
     info = load_cached()
     skip = set() if excluded is None else set(excluded)
     while True:
-        encoder, note = resolve_encoder(render.video_codec, info, skip)
+        encoder, note = resolve_encoder(render.codec, info, skip)
         if note:
             log(note)
         if not encoder.hardware:
@@ -73,10 +73,11 @@ def merge_videos(
     active_layers = [layer for layer in (layers or []) if layer.enabled]
     must_reencode = reencode or bool(active_layers)
 
-    out_path = Path(output)
+    out_path = Path(output).absolute()
     out_path.parent.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix="merge_", dir=temp_dir()))
-    staged = out_path.with_name(f".merging_{out_path.name}")
+    work = Path(tempfile.mkdtemp(prefix=".merging_", dir=out_path.parent))
+    staged = work / ("output" + out_path.suffix)
+    second = work / ("retry" + out_path.suffix)
     try:
         if not must_reencode:
             concat = work / "list.txt"
@@ -90,11 +91,14 @@ def merge_videos(
             encoder = _pick_merge_encoder(render, ffmpeg, log)
             encoder_bin = Path(encoder.ffmpeg) if encoder.ffmpeg else ffmpeg
             width, height = next(((i.width, i.height) for i in infos if i.width > 0 and i.height > 0), (1920, 1080))
-            width = max(2, width - (width % 2))
-            height = max(2, height - (height % 2))
+            width, height = dimensions(render, width, height)
             fps_values = {round(i.fps, 2) for i in infos if i.fps > 0}
-            fps_filter = f",fps={infos[0].fps or 30.0:.3f}" if len(fps_values) > 1 else ""
+            fps = fps_filter(render, max(fps_values, default=0))
+            if not fps and len(fps_values) > 1:
+                fps = f"fps={infos[0].fps or 30.0:.3f}"
+            fps_suffix = f",{fps}" if fps else ""
             any_audio = any(i.has_audio for i in infos)
+            rate = rate_for(render, total, sum(Path(path).stat().st_size for path in paths), any_audio)
 
             command = [
                 str(encoder_bin), "-y", "-hide_banner", "-nostats", "-progress", "pipe:1",
@@ -103,11 +107,15 @@ def merge_videos(
             inputs: list[str] = []
             parts: list[str] = []
             for idx, (path, info) in enumerate(zip(paths, infos)):
-                command += ["-i", path]
+                command += ["-i", str(Path(path).absolute())]
                 inputs.append(path)
+                sw, sh = width, height
+                if render.no_upscale and info.width and info.height:
+                    sw, sh = min(width, info.width), min(height, info.height)
+                fit = ":force_original_aspect_ratio=decrease:force_divisible_by=2" if render.keep_aspect else ""
                 parts.append(
-                    f"[{idx}:v]scale={width}:{height}:force_original_aspect_ratio=decrease,"
-                    f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p{fps_filter}[cv{idx}]"
+                    f"[{idx}:v]scale={sw}:{sh}{fit},"
+                    f"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p{fps_suffix}[cv{idx}]"
                 )
                 if any_audio:
                     if info.has_audio:
@@ -140,13 +148,10 @@ def merge_videos(
             command += filter_script_args(work, "merge_graph.txt", ";".join(parts))
             command += ["-map", "[vout]"]
             if any_audio:
-                command += ["-map", "[aout]", "-c:a", "aac", "-b:a", render.audio_bitrate]
+                command += ["-map", "[aout]", *audio_args(render)]
             else:
                 command += ["-an"]
-            command += [
-                "-c:v", encoder.codec, *quality_args(encoder.codec, render.crf, render.preset), *encoder.args,
-                "-movflags", "+faststart", str(staged),
-            ]
+            command += ["-c:v", encoder.codec]
 
         def on_line(line: str) -> None:
             if line.startswith("out_time=") and total > 0:
@@ -154,13 +159,26 @@ def merge_videos(
             elif "=" not in line:
                 log(line)
 
-        log("$ " + " ".join(command))
-        if run(command, log=None, stop_event=stop, line_cb=on_line) != 0:
+        def execute(target: Path, kbps: int) -> bool:
+            passes = [command]
+            if must_reencode:
+                args = command + video_args(render, encoder.codec, kbps) + encoder.args + mux_args(target) + [str(target)]
+                passes = encode_passes(args, render, encoder.codec)
+            for cmd in passes:
+                log("$ " + " ".join(cmd))
+                if run(cmd, log=None, stop_event=stop, line_cb=on_line, cwd=work if must_reencode else None) != 0:
+                    return False
+            return target.is_file() and target.stat().st_size > 0
+
+        if not execute(staged, rate.kbps if must_reencode else 0):
             raise RuntimeError("Ghép video thất bại (thử bật “Mã hoá lại” nếu các video khác định dạng).")
+        if must_reencode and (lower := retry_bitrate(render, rate, staged.stat().st_size)):
+            log(f"Video ghép vượt ngưỡng. Nén lại từ nguồn ở {lower} kbps.")
+            if execute(second, lower) and second.stat().st_size < staged.stat().st_size:
+                second.replace(staged)
         staged.replace(out_path)
         return str(out_path)
     finally:
-        staged.unlink(missing_ok=True)
         shutil.rmtree(work, ignore_errors=True)
 
 
@@ -294,10 +312,11 @@ class ToolsPage(QtWidgets.QWidget):
 
         out_row = QtWidgets.QHBoxLayout()
         self.output = QtWidgets.QLineEdit()
-        self.output.setPlaceholderText("File đầu ra .mp4")
+        self.output.setPlaceholderText("File đầu ra .mp4 hoặc .mkv")
         out_row.addWidget(self.output, 1)
         out_row.addWidget(push_button("Chọn…", self.pick_output, "open"))
         self.reencode = QtWidgets.QCheckBox("Mã hoá lại (chậm, nhưng ghép được video khác định dạng)")
+        self.reencode.setToolTip("Dùng cài đặt xuất video của ứng dụng cho toàn bộ phim ghép. Ghép nhanh giữ nguyên các luồng gốc.")
         out_row.addWidget(self.reencode)
         self.reencode_note = QtWidgets.QLabel()
         self.reencode_note.setStyleSheet(f"color: {TEXT_DIM}; font-size: 11px;")
@@ -454,7 +473,8 @@ class ToolsPage(QtWidgets.QWidget):
             self.list.addItem(item)
         if paths and not self.output.text():
             first = Path(paths[0])
-            self.output.setText(str(first.with_name(first.stem + "_ghep.mp4")))
+            ext = "mkv" if self.state.settings.render.container == "mkv" else "mp4"
+            self.output.setText(str(first.with_name(f"{first.stem}_ghep.{ext}")))
         if was_empty and self.list.count() > 0:
             self.list.setCurrentRow(0)
 
@@ -493,7 +513,10 @@ class ToolsPage(QtWidgets.QWidget):
         self._clear_preview()
 
     def pick_output(self) -> None:
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(self, "Lưu video ghép", self.output.text(), "MP4 (*.mp4)")
+        path, _ = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Lưu video ghép", self.output.text(), "MP4 (*.mp4);;MKV (*.mkv)",
+            options=QtWidgets.QFileDialog.Option.DontUseNativeDialog,
+        )
         if path:
             self.output.setText(path)
 

@@ -6,7 +6,7 @@ import threading
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from .models import SubtitleStyle, clone, from_dict, new_id, to_dict
+from .models import RenderSettings, SubtitleStyle, clone, from_dict, new_id, to_dict
 from .paths import default_projects_root, user_data_dir
 
 # kind -> nhãn hiển thị
@@ -56,15 +56,6 @@ class ProviderProfile:
 
 
 SETTINGS_VERSION = 6
-
-
-@dataclass
-class RenderSettings:
-    video_codec: str = "auto"  # auto | auto_hevc | libx264 | h264_nvenc | h264_amf | … (xem hardware.CODECS)
-    crf: int = 20
-    preset: str = "medium"
-    audio_bitrate: str = "192k"
-    hwaccel_decode: bool = False
 
 
 @dataclass

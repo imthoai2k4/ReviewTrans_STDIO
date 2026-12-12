@@ -27,9 +27,7 @@ def test_main_window_smoke(qapp, home, tmp_path):
     from reviewtrans.core.config import ProviderProfile, SettingsStore
     from reviewtrans.ui.main_window import MainWindow
     from reviewtrans.ui.state import AppState
-    from reviewtrans.ui.theme import apply_theme
 
-    apply_theme(qapp)
     source = tmp_path / "Tap 01.mp4"
     run_checked(
         [str(find_tool("ffmpeg")), "-y", "-hide_banner", "-loglevel", "error",

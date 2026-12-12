@@ -133,9 +133,11 @@ và thư viện mẫu nếu project dùng ảnh từ thư viện.
 
 ### Dùng lại cài đặt hàng loạt cho nhiều project
 
-1. Trong **Project → Chạy hàng loạt → Cài đặt chung…**, chỉnh âm thanh gốc, phụ đề và layer.
+1. Trong **Project → Chạy hàng loạt → Cài đặt chung…**, chỉnh âm thanh gốc, phụ đề, layer và xuất video.
    Ở tab **Cài đặt Layer**, chọn tỷ lệ khung xem trước phù hợp với video. Bật **Áp dụng layer chung**
    nếu muốn dùng bộ layer này thay cho layer riêng của từng video.
+   Ở tab **Xuất video**, tích **Lưu cấu hình xuất riêng cho project và mẫu này** để lưu cả cách nén.
+   Nếu bỏ tích, ứng dụng lấy cấu hình xuất chung lúc đưa các tập vào hàng đợi. Mẫu cũ giữ cách hoạt động này.
 2. Chọn **Lưu mẫu mới…**, đặt tên dễ nhận biết như “Phim dọc 9:16”. Ứng dụng sao chép ảnh và logo vào thư viện.
 3. Tích **Mặc định cho project mới**. Mẫu mặc định có dấu ★. Chọn **Lưu và dùng khi chạy** để áp dụng cho project hiện tại.
 4. Ở project chưa có cấu hình, tích **Áp dụng cài đặt chung** để nạp bản sao của mẫu mặc định.
@@ -358,7 +360,7 @@ kế thừa. Đổi provider hoặc giọng TTS thì các câu chuyển sang tr�
 3. **Dịch** (tự cập nhật ngữ cảnh ngay sau đó): xem lại bảng câu, sửa những câu dịch chưa hay, khoá câu đã ưng ý.
 4. **Lồng tiếng**: xem cột TTS; câu `nhanh` thì rút gọn bản dịch rồi bấm *Lồng tiếng lại* cho câu đó.
 5. Chỉnh **phụ đề, layer, âm thanh**; nghe thử bằng chế độ *Nghe: bản trộn*; *Xuất thử 15 giây* để kiểm tra.
-6. **Xuất video**: file `.mp4` và `.srt` nằm trong thư mục `output` của project.
+6. **Xuất video** tạo video MP4 hoặc MKV cùng file `.srt` trong thư mục xuất của project.
 
 Mỗi bước được lưu lại (cache). Sửa một câu chỉ làm câu đó phải chạy lại; các bước sau được đánh dấu `cần chạy lại`
 (vạch cam) để bạn biết cần làm gì tiếp.
@@ -432,9 +434,26 @@ Video khác định dạng thì tích **Mã hoá lại**.
 - **Xuất video**:
   - Codec: mặc định **Tự động H.264**, ưu tiên GPU rời để mã hoá, sau đó thử GPU tích hợp hoặc CPU (x264). Có thể chọn cụ thể:
     NVIDIA NVENC, AMD AMF, Intel Quick Sync, Windows Media Foundation (mọi GPU), hoặc x264/x265 bằng CPU.
-    *Tự động H.265* cho file nhỏ hơn.
-  - CRF/CQ: nhỏ = đẹp hơn, 18–23 là hợp lý. Áp dụng cho cả bộ mã hoá GPU.
-  - Preset (chỉ cho x264/x265) và bitrate âm thanh.
+  - Chọn **Gần dung lượng gốc** để đặt lại các tùy chọn xuất về H.265 tự động, MP4, mục tiêu 100% từng tập,
+    AAC stereo 128 kbps, giữ độ phân giải và FPS, nén lại một lần nếu vượt mục tiêu hơn 10%.
+  - **Theo chất lượng** dùng CRF/CQ. Giá trị thấp hơn thường cho chất lượng cao hơn. Dung lượng thay đổi theo cảnh.
+  - **Theo dung lượng gốc** tính riêng theo từng tập. Chọn 85% để nhắm khoảng 17 MB cho tập 20 MB.
+    **Theo dung lượng mục tiêu** dùng cùng số MB cho mỗi tập. Đoạn xuất thử chỉ dùng phần tương ứng với thời lượng đoạn.
+    Ứng dụng trừ bitrate âm thanh và dự trù 1% cho đóng gói. Thời lượng tính cả phần hình cuối được kéo dài cho lời thoại.
+  - **VBR** cho phép đặt bitrate trung bình và đỉnh. **CBR** nhắm bitrate cố định. Đơn vị là kbps.
+    Ở hai chế độ theo dung lượng, mức tối thiểu là sàn cho bitrate trung bình. Mức tối đa giới hạn đỉnh.
+    Chọn 0 để trở về tự động. Nếu sàn cao, tệp có thể lớn hơn mục tiêu.
+  - **Mã hóa 2 lượt** chạy hai lượt toàn video với x264/x265. NVENC dùng multipass theo khung hình.
+    Các bộ mã hóa khác dùng một lượt. Tùy chọn này áp dụng cho VBR và hai chế độ theo dung lượng.
+  - **Nén lại một lần nếu vượt ngưỡng** tính lại bitrate và xuất từ nguồn. Ứng dụng giữ bản nhỏ hơn.
+    Ví dụ, mục tiêu 20 MB với ngưỡng 10% sẽ thử lại khi vượt 22 MB nếu vẫn có thể giảm bitrate.
+    Dung lượng là ước tính. Hãy xem cảnh báo bitrate thấp ở cửa sổ xác nhận và thử một tập trước khi chạy nhiều tập.
+  - Chọn khung 480p–2160p hoặc nhập kích thước riêng. Các mức có sẵn tự đổi chiều cho video dọc.
+    Khi giữ tỷ lệ, video nằm vừa trong khung đã chọn. Kích thước xuất được làm tròn về số chẵn.
+    Chọn **Tối đa 30** để giảm FPS của nguồn trên 30 fps và giữ nguyên các nguồn chậm hơn.
+  - Âm thanh hỗ trợ AAC hoặc MP3, mono hoặc stereo, 32/44,1/48 kHz. Tốc độ mã hóa hình được quy đổi theo bộ mã hóa.
+    Trong **Công cụ**, ghép nhanh giữ luồng gốc. Khi mã hóa lại, mục tiêu MB áp dụng cho toàn phim ghép,
+    tỷ lệ phần trăm tính trên tổng các tệp nguồn và định dạng theo đuôi tệp đầu ra.
   - CPU mặc định giải mã nguồn, xử lý lớp hình, chèn phụ đề và trộn âm. Tuỳ chọn *Thử dùng GPU để giải mã video nguồn* có thể bật cho nguồn tương thích. Với MP4 ByteVC2 được hỗ trợ, app chuẩn hoá bản tạm sang VVC và giải mã bằng CPU.
 - **Tăng tốc phần cứng**: danh sách GPU, các bộ mã hoá GPU **đã chạy thử thành công** trên máy, bộ mã hoá sẽ dùng
   khi xuất. Bấm **Dò lại phần cứng** sau khi đổi card hoặc cập nhật driver.

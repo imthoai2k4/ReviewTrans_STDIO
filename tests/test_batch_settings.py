@@ -246,10 +246,9 @@ def test_batch_settings_layers_apply_and_skip(qapp, home, tmp_path):
     from PyQt6 import QtWidgets
 
     from reviewtrans.ui.pages.projects import VideosTab
-    from reviewtrans.ui.theme import ACCENT, apply_theme
+    from reviewtrans.ui.theme import ACCENT
     from reviewtrans.ui.widgets.batch_settings import BatchSettingsDialog
 
-    apply_theme(qapp)
     probe_cb = QtWidgets.QCheckBox("Kiểm tra màu")
     probe_cb.setChecked(True)
     cb_img = probe_cb.grab().toImage()
@@ -274,13 +273,13 @@ def test_batch_settings_layers_apply_and_skip(qapp, home, tmp_path):
     doc.apply_batch_settings(BatchSettings(apply_layers=True, layers=shared))
     assert doc.stage("render") == "done"
 
-    # Kiểm tra 3 nút tab trong BatchSettingsDialog + tab Layer với nền xem trước
+    # Kiểm tra các tab trong BatchSettingsDialog + tab Layer với nền xem trước
     dialog = BatchSettingsDialog(BatchSettings(), builtin_presets())
     dialog.show()
     qapp.processEvents()
     assert dialog.stack.currentIndex() == 0
     assert dialog.tab_buttons[0].isChecked()
-    assert [b.text() for b in dialog.tab_buttons] == ["Cài đặt Âm Thanh", "Cài đặt Phụ đề", "Cài đặt Layer"]
+    assert [b.text() for b in dialog.tab_buttons] == ["Cài đặt Âm Thanh", "Cài đặt Phụ đề", "Cài đặt Layer", "Xuất video"]
 
     dialog.tab_buttons[1].click()
     assert dialog.stack.currentIndex() == 1

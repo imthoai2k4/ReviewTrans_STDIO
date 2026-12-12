@@ -17,8 +17,11 @@ if os.name == "nt":
 @pytest.fixture(scope="session")
 def qapp():
     from PyQt6 import QtWidgets
+    from reviewtrans.ui.theme import apply_theme
 
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    # Như lúc khởi động ứng dụng, đặt style một lần trước khi tạo các widget.
+    apply_theme(app)
     yield app
 
 

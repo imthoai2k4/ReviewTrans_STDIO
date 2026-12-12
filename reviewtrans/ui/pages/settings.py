@@ -9,9 +9,7 @@ from ..jobs import run_background
 from ..state import AppState
 from ..theme import SUCCESS, TEXT_DIM
 from ..widgets.common import ComboBox, PathEdit, SpinBox, form_layout, hint, push_button, scroll_wrap, title_label
-
-CODECS = hardware.CODECS
-PRESETS = [(p, p) for p in ("ultrafast", "superfast", "veryfast", "faster", "fast", "medium", "slow")]
+from ..widgets.render_settings import RenderPanel
 
 
 class SettingsPage(QtWidgets.QWidget):
@@ -73,23 +71,9 @@ class SettingsPage(QtWidgets.QWidget):
         ))
 
         render = QtWidgets.QGroupBox("Xuất video")
-        form = form_layout()
-        render.setLayout(form)
-        self.codec = ComboBox(CODECS)
-        self.crf = SpinBox(10, 40, 20)
-        self.preset = ComboBox(PRESETS)
-        self.audio_bitrate = ComboBox([(b, b) for b in ("128k", "160k", "192k", "256k", "320k")])
-        self.hwaccel = QtWidgets.QCheckBox("Thử dùng GPU để giải mã video nguồn")
-        form.addRow("Codec", self.codec)
-        form.addRow("Chất lượng (CRF/CQ)", self.crf)
-        form.addRow("Preset x264/x265 (CPU)", self.preset)
-        form.addRow("Bitrate âm thanh", self.audio_bitrate)
-        form.addRow("", self.hwaccel)
+        self.render_panel = RenderPanel()
+        QtWidgets.QVBoxLayout(render).addWidget(self.render_panel)
         layout.addWidget(render)
-        layout.addWidget(hint(
-            "Mặc định CPU giải mã, xử lý lớp hình, phụ đề và âm thanh. "
-            "Chế độ tự động ưu tiên GPU rời để mã hoá video."
-        ))
 
         accel = QtWidgets.QGroupBox("Tăng tốc phần cứng")
         accel_layout = QtWidgets.QVBoxLayout(accel)
@@ -107,18 +91,18 @@ class SettingsPage(QtWidgets.QWidget):
             "Ứng dụng chạy thử bộ mã hoá GPU trước khi dùng và tự đổi bộ mã hoá nếu xuất thất bại."
         ))
         layout.addWidget(accel)
-        layout.addWidget(hint("CRF càng nhỏ chất lượng càng cao (18–23 là hợp lý). Đổi player cần khởi động lại ứng dụng."))
+        layout.addWidget(hint("Đổi player cần khởi động lại ứng dụng."))
         layout.addStretch()
         outer = QtWidgets.QVBoxLayout(self)
         outer.setContentsMargins(10, 10, 10, 10)
         outer.addWidget(scroll_wrap(inner))
 
         self.save_timer = QtCore.QTimer(self, singleShot=True, interval=500, timeout=self.commit)
-        for widget in (self.source_lang, self.target_lang, self.player, self.codec, self.preset, self.audio_bitrate, self.asr_device, self.asr_engine):
+        for widget in (self.source_lang, self.target_lang, self.player, self.asr_device, self.asr_engine):
             widget.currentIndexChanged.connect(self._schedule_save)
-        for widget in (self.threads, self.batch, self.tts_concurrency, self.crf):
+        for widget in (self.threads, self.batch, self.tts_concurrency):
             widget.valueChanged.connect(self._schedule_save)
-        self.hwaccel.toggled.connect(self._schedule_save)
+        self.render_panel.changed.connect(self._schedule_save)
         self.projects_root.changed.connect(self._schedule_save)
         self.default_instructions.textChanged.connect(self._schedule_save)
         self.auto_fill_instructions.toggled.connect(self._schedule_save)
@@ -171,7 +155,7 @@ class SettingsPage(QtWidgets.QWidget):
         if info.cuda_version:
             gpus += f"<br><span style='{dim}'>Driver NVIDIA {info.nvidia_driver}, CUDA {info.cuda_version}</span>"
         encoders = ", ".join(f"<b style='color:{SUCCESS}'>{c}</b>" for c in info.encoders) or "không có (dùng CPU)"
-        chosen, note = hardware.resolve_encoder(self.state.settings.render.video_codec, info)
+        chosen, note = hardware.resolve_encoder(self.state.settings.render.codec, info)
         self.hw_status.setText(
             f"<b>GPU</b><br>{gpus}<br><br>"
             f"<b>Mã hoá video bằng GPU:</b> {encoders}<br>"
@@ -202,11 +186,7 @@ class SettingsPage(QtWidgets.QWidget):
         self.asr_device.set_value(s.asr_device)
         self.batch.setValue(s.translate_batch_size)
         self.tts_concurrency.setValue(s.tts_concurrency)
-        self.codec.set_value(s.render.video_codec)
-        self.crf.setValue(s.render.crf)
-        self.preset.set_value(s.render.preset)
-        self.audio_bitrate.set_value(s.render.audio_bitrate)
-        self.hwaccel.setChecked(s.render.hwaccel_decode)
+        self.render_panel.load(s.render)
         self._loading = False
 
     def commit(self) -> None:
@@ -225,11 +205,7 @@ class SettingsPage(QtWidgets.QWidget):
         s.asr_device = self.asr_device.value()
         s.translate_batch_size = self.batch.value()
         s.tts_concurrency = self.tts_concurrency.value()
-        s.render.video_codec = self.codec.value()
-        s.render.crf = self.crf.value()
-        s.render.preset = self.preset.value()
-        s.render.audio_bitrate = self.audio_bitrate.value()
-        s.render.hwaccel_decode = self.hwaccel.isChecked()
+        s.render = self.render_panel.settings()
         self._committing = True
         try:
             self.state.save_settings()

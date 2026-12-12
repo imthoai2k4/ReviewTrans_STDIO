@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
-from ...core.models import BatchSettings, Segment, SubtitleStyle, VideoDoc, clone
+from ...core.models import BatchSettings, RenderSettings, Segment, SubtitleStyle, VideoDoc, clone
 from ..player.canvas import OverlayMixin
 from ..theme import WARNING
 from .audio_panel import ORIGINAL_MODES
 from .batch_presets import BatchPresetBar
-from .common import ColorButton, ComboBox, DoubleSpinBox, FontCombo, SpinBox, form_layout, hint
+from .common import ColorButton, ComboBox, DoubleSpinBox, FontCombo, SpinBox, form_layout, hint, scroll_wrap
 from .layer_panel import LayerPanel
+from .render_settings import RenderPanel
 from .style_editor import POSITIONS, StylePreview
 
 
@@ -72,10 +73,12 @@ def aspect_warning(aspect: str, ratios: list[float]) -> str:
 class BatchSettingsDialog(QtWidgets.QDialog):
     """Các cài đặt chính của Editor cho một lượt chạy hàng loạt."""
 
-    def __init__(self, settings: BatchSettings, presets: list[SubtitleStyle], parent=None, *, ratios=None):
+    def __init__(self, settings: BatchSettings, presets: list[SubtitleStyle], parent=None, *, ratios=None, app_render=None):
         super().__init__(parent)
         self.setWindowTitle("Cài đặt chung cho video")
-        self.resize(980, 680)
+        screen = self.screen().availableGeometry()
+        self.resize(min(1060, screen.width() - 32), min(760, screen.height() - 64))
+        self._app_render = clone(app_render or RenderSettings())
         self._ratios = ratios or []
         self._settings = clone(settings)
         self._presets = clone(presets)
@@ -89,14 +92,14 @@ class BatchSettingsDialog(QtWidgets.QDialog):
         self.aspect_note.setStyleSheet(f"color: {WARNING}")
         layout.addWidget(self.aspect_note)
 
-        # ---- 3 nút chuyển tab nằm giữa cửa sổ
+        # ---- Chuyển tab
         nav_row = QtWidgets.QHBoxLayout()
         nav_row.setSpacing(8)
         nav_row.addStretch()
         self.tab_group = QtWidgets.QButtonGroup(self)
         self.tab_group.setExclusive(True)
         self.tab_buttons: list[QtWidgets.QPushButton] = []
-        for idx, title in enumerate(("Cài đặt Âm Thanh", "Cài đặt Phụ đề", "Cài đặt Layer")):
+        for idx, title in enumerate(("Cài đặt Âm Thanh", "Cài đặt Phụ đề", "Cài đặt Layer", "Xuất video")):
             btn = QtWidgets.QPushButton(title)
             btn.setObjectName("SegTab")
             btn.setCheckable(True)
@@ -234,6 +237,20 @@ class BatchSettingsDialog(QtWidgets.QDialog):
         layer_page_layout.addWidget(layer_split, 1)
         self.stack.addWidget(layer_page)
 
+        export_page = QtWidgets.QWidget()
+        export_layout = QtWidgets.QVBoxLayout(export_page)
+        export_layout.setContentsMargins(0, 6, 0, 0)
+        self.apply_render = QtWidgets.QCheckBox("Lưu cấu hình xuất riêng cho project và mẫu này")
+        self.apply_render.setChecked(settings.render is not None)
+        export_layout.addWidget(self.apply_render)
+        export_layout.addWidget(hint("Bỏ tích để dùng cài đặt xuất của ứng dụng. Thiết lập riêng chỉ áp dụng khi chạy hàng loạt từ Project."))
+        self.render_panel = RenderPanel()
+        self.render_panel.load(settings.render or self._app_render)
+        self.render_panel.setEnabled(self.apply_render.isChecked())
+        self.apply_render.toggled.connect(self.render_panel.setEnabled)
+        export_layout.addWidget(scroll_wrap(self.render_panel), 1)
+        self.stack.addWidget(export_page)
+
         # ---- Nút Lưu / Huỷ
         buttons = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.StandardButton.Save | QtWidgets.QDialogButtonBox.StandardButton.Cancel
@@ -280,6 +297,8 @@ class BatchSettingsDialog(QtWidgets.QDialog):
 
     def _load_batch_settings(self, settings: BatchSettings) -> None:
         self._settings = settings
+        self.apply_render.setChecked(settings.render is not None)
+        self.render_panel.load(settings.render or self._app_render)
         self.original_mode.set_value(settings.original_mode)
         self.original_volume.setValue(settings.original_volume)
         self.hide_subtitles.setChecked(not settings.subtitles)
@@ -391,6 +410,7 @@ class BatchSettingsDialog(QtWidgets.QDialog):
         settings.apply_layers = self.apply_layers.isChecked()
         settings.layers = clone(self._layer_doc.layers)
         settings.preview_aspect = self.preview_aspect.value()
+        settings.render = self.render_panel.settings() if self.apply_render.isChecked() else None
         return settings
 
     def settings(self) -> BatchSettings:

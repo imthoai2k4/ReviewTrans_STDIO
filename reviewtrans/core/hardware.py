@@ -248,19 +248,36 @@ def encoder_vendor(codec: str) -> str:
     return codec.split("_", 1)[1] if "_" in codec and not codec.startswith("lib") else ""
 
 
+def speed_args(codec: str, preset: str) -> list[str]:
+    kind = encoder_vendor(codec)
+    if kind == "nvenc":
+        speed = {"ultrafast": "p1", "superfast": "p2", "veryfast": "p2", "faster": "p3",
+                 "fast": "p3", "medium": "p5", "slow": "p6", "slower": "p7"}
+        return ["-preset", speed.get(preset, "p5"), "-tune", "hq"]
+    if kind == "amf":
+        level = "quality" if preset in ("slow", "slower") else "balanced" if preset == "medium" else "speed"
+        return ["-quality", level]
+    if kind == "qsv":
+        return ["-preset", "veryfast" if preset in ("ultrafast", "superfast") else preset]
+    if kind == "mf":
+        return ["-hw_encoding", "1"]
+    return ["-preset", preset or "medium"]
+
+
 def quality_args(codec: str, crf: int, preset: str = "medium") -> list[str]:
     """Quy đổi CRF (thang x264) sang tham số chất lượng của từng bộ mã hoá."""
     crf = max(0, min(51, int(crf)))
     kind = encoder_vendor(codec)
+    speed = speed_args(codec, preset)
     if kind == "nvenc":
-        return ["-preset", "p5", "-tune", "hq", "-rc", "vbr", "-cq", str(crf), "-b:v", "0"]
+        return speed + ["-rc", "vbr", "-cq", str(crf), "-b:v", "0"]
     if kind == "amf":
-        return ["-quality", "quality", "-rc", "cqp", "-qp_i", str(crf), "-qp_p", str(crf)]
+        return speed + ["-rc", "cqp", "-qp_i", str(crf), "-qp_p", str(crf)]
     if kind == "qsv":
-        return ["-preset", "medium", "-global_quality", str(crf)]
+        return speed + ["-global_quality", str(crf)]
     if kind == "mf":
         return ["-hw_encoding", "1", "-rate_control", "quality", "-quality", str(max(1, min(100, round(100 - crf * 1.5))))]
-    return ["-preset", preset or "medium", "-crf", str(crf)]
+    return speed + ["-crf", str(crf)]
 
 
 def _candidates(codec: str, gpus: list[Gpu]) -> list[EncoderConfig]:

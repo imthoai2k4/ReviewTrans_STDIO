@@ -141,6 +141,8 @@ class _JobThread(QtCore.QThread):
                 context_changed=lambda: queue.contextChanged.emit(job.project_root),
                 stop_event=self.stop_event,
             )
+            if job.batch_settings and job.batch_settings.enabled and job.batch_settings.render is not None:
+                ctx.settings.render = clone(job.batch_settings.render)
             pipeline = VideoPipeline(ctx, job.video_id)
             pipeline.force_asr = job.force_asr
             pipeline.checkpoint = job.checkpoint

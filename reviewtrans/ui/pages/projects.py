@@ -9,6 +9,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from ...core.batch_presets import BatchPresets
 from ...core.config import ASR_ENGINES, LLM_KINDS
 from ...core.context_merge import apply_suggestions, merge_context_edits
+from ...core.encoding import mode_label
 from ...core.langs import SOURCE_LANGUAGES, TARGET_LANGUAGES, display_name
 from ...core.models import STAGE_LABELS, STAGES, BatchSettings, Character, GlossaryEntry, ProjectContext, clone
 from ...core.pipeline import RunContext
@@ -583,14 +584,21 @@ class VideosTab(QtWidgets.QWidget):
         if not project or not store or not ids or not steps:
             return
         self.state.flushRequested.emit()
-        ctx = RunContext(store, project, self.state.settings)
+        settings = self.state.settings_store.snapshot()
+        batch = clone(project.batch_settings) if self.batch_enabled.isChecked() else None
+        if batch and batch.enabled:
+            if batch.render is not None:
+                settings.render = batch.render
+            else:
+                batch.render = settings.render
+        ctx = RunContext(store, project, settings)
         if not confirm_run(self, ctx, ids, steps, only_missing):
             return
         if self.state.store is not store or self.state.project is not project:
             return
         self.state.enqueue(
             ids, steps, only_missing=only_missing,
-            batch_settings=project.batch_settings if self.batch_enabled.isChecked() else None,
+            batch_settings=batch,
         )
         self.state.navigateRequested.emit("queue")
 
@@ -775,21 +783,7 @@ class VideosTab(QtWidgets.QWidget):
         if not ids or not steps:
             error(self, "Chọn ít nhất một video và một bước.")
             return
-        store = self.state.store
-        if store is None:
-            return
-        self.state.flushRequested.emit()
-        ctx = RunContext(store, project, self.state.settings)
-        only_missing = self.only_missing.isChecked()
-        if not confirm_run(self, ctx, ids, steps, only_missing):
-            return
-        if self.state.store is not store or self.state.project is not project:
-            return
-        self.state.enqueue(
-            ids, steps, only_missing=only_missing,
-            batch_settings=project.batch_settings if self.batch_enabled.isChecked() else None,
-        )
-        self.state.navigateRequested.emit("queue")
+        self._run_steps_for(ids, steps, only_missing=self.only_missing.isChecked())
 
     def _video_ratios(self) -> list[float]:
         return [ratio for row in range(self.table.rowCount()) if (ratio := self._row_meta(row).get("ratio"))]
@@ -818,7 +812,8 @@ class VideosTab(QtWidgets.QWidget):
             if settings.apply_layers else ""
         )
         source = f"Từ mẫu “{settings.preset_name}”  |  " if settings.preset_name else ""
-        self.batch_summary.setText(f"{source}{audio}  |  {subtitles}{layers}")
+        export = f"  |  {settings.render.container.upper()} · {mode_label(settings.render)}" if settings.render else ""
+        self.batch_summary.setText(f"{source}{audio}  |  {subtitles}{layers}{export}")
         if settings.preset_id or settings.apply_layers:
             warning = aspect_warning(settings.preview_aspect, self._video_ratios())
             self.batch_warning.setText(warning)
@@ -845,7 +840,8 @@ class VideosTab(QtWidgets.QWidget):
         if not project:
             return
         settings = project.batch_settings or BatchSettings.from_template(project.template)
-        dialog = BatchSettingsDialog(settings, self.state.settings.subtitle_presets, self, ratios=self._video_ratios())
+        dialog = BatchSettingsDialog(settings, self.state.settings.subtitle_presets, self,
+                                     ratios=self._video_ratios(), app_render=self.state.settings.render)
         if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
             project.batch_settings = dialog.settings()
             self.state.save_project()

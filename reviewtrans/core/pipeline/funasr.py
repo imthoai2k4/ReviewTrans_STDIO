@@ -14,7 +14,7 @@ from pathlib import Path
 
 from ..config import asr_thread_count
 from ..models import Segment, VideoDoc
-from ..hardware import load_cached
+from ..hardware import load_cached, nvidia_details
 from .. import model_cache
 from ..paths import IS_WINDOWS, exe_dir, models_dir, resource_path, temp_dir, user_data_dir
 from ..proc import StopRequested, ToolMissing, run, run_checked, subprocess_kwargs
@@ -316,19 +316,27 @@ def shutdown_funasr_worker() -> None:
 
 
 def torch_flavor(device: str = "auto") -> str:
+    """Select compatible wheels even before a fresh install has hardware cache."""
     if device == "cpu":
         return "cpu"
     if device == "cuda":
         return "cu126"
     if device != "auto":
         raise ValueError(f"Kiểu cài FunASR không hợp lệ: {device}")
-    info = load_cached()
-    if info and any(g.vendor == "nvidia" for g in info.gpus):
+    def supports_cuda(value: str) -> bool:
         try:
-            if tuple(map(int, info.cuda_version.split(".")[:2])) >= (12, 6):
-                return "cu126"
-        except ValueError:
-            pass
+            return tuple(map(int, value.split(".")[:2])) >= (12, 6)
+        except (AttributeError, ValueError):
+            return False
+
+    info = load_cached()
+    if (info and any(g.vendor == "nvidia" for g in info.gpus)
+            and supports_cuda(info.cuda_version)):
+        return "cu126"
+    # A fresh portable install has neither hardware.json nor an ASR runtime.
+    # Probe the driver before falling back to CPU when the cache is missing/stale.
+    if supports_cuda(nvidia_details()[0]):
+        return "cu126"
     return "cu126" if runtime_info().get("cuda_version") else "cpu"
 
 

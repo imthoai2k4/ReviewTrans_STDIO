@@ -22,21 +22,46 @@ def event(percent: float, message: str) -> None:
 
 
 def _device_for(args, torch) -> str:
-    device = "cuda:0" if args.device in ("auto", "cuda") and torch.cuda.is_available() else "cpu"
-    if args.device == "cuda" and device == "cpu":
-        event(5, "Không có PyTorch CUDA khả dụng; Paraformer chuyển sang CPU.")
-    return device
+    if args.device == "cpu":
+        return "cpu"
+    if torch.cuda.is_available():
+        return "cuda:0"
+    if torch.version.cuda is None:
+        reason = (f"PyTorch {torch.__version__} chỉ hỗ trợ CPU; cần cài torch và "
+                  f"torchaudio bản CUDA vào {sys.executable}.")
+    else:
+        reason = (f"PyTorch {torch.__version__} không khởi tạo được CUDA; "
+                  "hãy kiểm tra GPU và driver NVIDIA.")
+    if args.device == "cuda":
+        raise RuntimeError(reason)
+    event(5, f"Tự động chọn CPU: {reason}")
+    return "cpu"
+
+
+def _verify_model_device(model, device: str, name: str) -> None:
+    """Check actual weights so a model cannot silently fall back to CPU."""
+    devices = {str(parameter.device) for parameter in model.parameters()}
+    if devices != {device}:
+        actual = ", ".join(sorted(devices)) or "không có trọng số"
+        raise RuntimeError(f"{name} đang ở {actual}, yêu cầu {device}.")
 
 
 def _load_asr_model(args, device, AutoModel):
-    return AutoModel(
+    model = AutoModel(
         model=str(args.models / "paraformer-zh"), hub="hf",
         vad_model=str(args.models / "fsmn-vad"),
-        vad_kwargs={"max_single_segment_time": 15000},
+        vad_kwargs={"max_single_segment_time": 15000, "device": device},
         punc_model=str(args.models / "ct-punc"),
+        punc_kwargs={"device": device},
         device=device, ncpu=args.threads, disable_update=True,
         disable_pbar=True, trust_remote_code=False,
     )
+    for name, component in (("Paraformer-zh", model.model),
+                            ("FSMN-VAD", model.vad_model),
+                            ("CT-Punc", model.punc_model)):
+        _verify_model_device(component, device, name)
+    event(12, f"Đã xác minh trọng số Paraformer-zh, FSMN-VAD, CT-Punc · {device}")
+    return model
 
 
 def load_models(args) -> dict:
@@ -55,6 +80,7 @@ def load_models(args) -> dict:
         device=device, ncpu=args.threads, disable_update=True,
         disable_pbar=True, trust_remote_code=False,
     )
+    _verify_model_device(campplus_model.model, device, "CAM++")
     event(20, f"Đã nạp toàn bộ model nhận dạng · {device}")
     return {"device": device, "torch": torch, "asr_model": asr_model,
             "campplus_model": campplus_model}

@@ -25,6 +25,23 @@ def _fresh_hardware():
     hardware.forget()
 
 
+@pytest.mark.parametrize("label,version", [
+    ("CUDA Version: 12.6", "12.6"),
+    ("CUDA UMD Version: 13.3", "13.3"),
+    ("CUDA Version: N/A", ""),
+])
+def test_nvidia_details_reads_legacy_and_umd_cuda_labels(monkeypatch, label, version):
+    monkeypatch.setattr(hardware, "nvidia_smi", lambda: Path("nvidia-smi.exe"))
+
+    def run(command, timeout=15):
+        if len(command) == 1:
+            return 0, f"| NVIDIA-SMI 610.88 | {label} |"
+        return 0, "NVIDIA GeForce RTX 2060, 610.88, 7.5\n"
+
+    monkeypatch.setattr(hardware, "_run", run)
+    assert hardware.nvidia_details() == (version, "610.88", "7.5", ["NVIDIA GeForce RTX 2060"])
+
+
 def test_quality_args_per_vendor():
     assert quality_args("libx264", 20, "fast") == ["-preset", "fast", "-crf", "20"]
     assert "-cq" in quality_args("h264_nvenc", 20) and "20" in quality_args("h264_nvenc", 20)

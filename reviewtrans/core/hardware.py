@@ -218,7 +218,7 @@ def nvidia_details() -> tuple[str, str, str, list[str]]:
     code, output = _run([str(smi)], timeout=15)
     if code != 0:
         return "", "", "", []
-    cuda = re.search(r"CUDA Version:\s*([\d.]+)", output)
+    cuda = re.search(r"CUDA(?: UMD)? Version:\s*([\d.]+)", output)
     code, query = _run([str(smi), "--query-gpu=name,driver_version,compute_cap", "--format=csv,noheader"], timeout=15)
     names, driver, cap = [], "", ""
     if code == 0:

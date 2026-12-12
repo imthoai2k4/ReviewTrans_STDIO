@@ -184,27 +184,79 @@ def test_srt_input_bypasses_all_asr_runtime(tmp_path, monkeypatch):
     assert [(s.start, s.end, s.source) for s in segments] == [(1, 2, "你好。")]
 
 
-def test_worker_requests_real_timestamps_and_reports_cpu_fallback(tmp_path, monkeypatch):
+def load_worker():
     spec = importlib.util.spec_from_file_location("funasr_worker", Path(__file__).parents[1] / "scripts/funasr_worker.py")
     worker = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(worker)
+    return worker
+
+
+def test_worker_requests_real_timestamps_and_reports_auto_cpu_fallback(tmp_path, monkeypatch):
+    worker = load_worker()
     model = Mock()
+    for component in (model.model, model.vad_model, model.punc_model):
+        component.parameters.return_value = [SimpleNamespace(device="cpu")]
     model.generate.return_value = [payload()["result"]]
     factory = Mock(return_value=model)
     monkeypatch.setitem(sys.modules, "funasr", SimpleNamespace(AutoModel=factory))
-    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False), set_num_threads=Mock()))
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: False), set_num_threads=Mock(),
+        version=SimpleNamespace(cuda=None), __version__="2.8.0+cpu"))
     samples = type("Samples", (), {"ndim": 1, "__len__": lambda self: 16000})()
     monkeypatch.setitem(sys.modules, "soundfile", SimpleNamespace(read=lambda *a, **kw: (samples, 16000)))
     monkeypatch.setattr(worker.importlib.metadata, "version", lambda *_: "test")
     progress = Mock()
     monkeypatch.setattr(worker, "event", progress)
-    output = worker.transcribe(SimpleNamespace(device="cuda", models=tmp_path, threads=3, input=tmp_path / "audio.wav"))
+    output = worker.transcribe(SimpleNamespace(device="auto", models=tmp_path, threads=3, input=tmp_path / "audio.wav"))
     assert output["device"] == "cpu"
     assert factory.call_args.kwargs["trust_remote_code"] is False
     assert factory.call_args.kwargs["vad_kwargs"]["max_single_segment_time"] == 15000
+    assert factory.call_args.kwargs["vad_kwargs"]["device"] == "cpu"
+    assert factory.call_args.kwargs["punc_kwargs"]["device"] == "cpu"
     assert model.generate.call_args.kwargs["sentence_timestamp"] is True
     assert model.generate.call_args.kwargs["pred_timestamp"] is True
     assert any("CPU" in call.args[1] for call in progress.call_args_list)
+
+
+@pytest.mark.parametrize("version,cuda,reason", [
+    ("2.8.0+cpu", None, "chỉ hỗ trợ CPU"),
+    ("2.8.0+cu126", "12.6", "không khởi tạo được CUDA"),
+])
+def test_explicit_cuda_does_not_fall_back_to_cpu(version, cuda, reason):
+    worker = load_worker()
+    torch = SimpleNamespace(__version__=version, version=SimpleNamespace(cuda=cuda),
+                            cuda=SimpleNamespace(is_available=lambda: False))
+    with pytest.raises(RuntimeError, match=reason):
+        worker._device_for(SimpleNamespace(device="cuda"), torch)
+
+
+@pytest.mark.parametrize("misplaced", [None, "Paraformer-zh", "FSMN-VAD", "CT-Punc", "CAM++"])
+def test_worker_checks_actual_device_of_each_resident_model(tmp_path, monkeypatch, misplaced):
+    worker = load_worker()
+    components = {}
+    for name in ("Paraformer-zh", "FSMN-VAD", "CT-Punc", "CAM++"):
+        component = Mock()
+        component.parameters.return_value = [SimpleNamespace(device="cpu" if name == misplaced else "cuda:0")]
+        components[name] = component
+    asr_model = Mock(model=components["Paraformer-zh"], vad_model=components["FSMN-VAD"],
+                     punc_model=components["CT-Punc"])
+    campplus_model = Mock(model=components["CAM++"])
+    factory = Mock(side_effect=[asr_model, campplus_model])
+    monkeypatch.setitem(sys.modules, "funasr", SimpleNamespace(AutoModel=factory))
+    monkeypatch.setitem(sys.modules, "torch", SimpleNamespace(
+        cuda=SimpleNamespace(is_available=lambda: True), set_num_threads=Mock()))
+    args = SimpleNamespace(device="auto", models=tmp_path, threads=3)
+    if misplaced:
+        with pytest.raises(RuntimeError) as error:
+            worker.load_models(args)
+        assert misplaced in str(error.value)
+        assert "cpu" in str(error.value) and "cuda:0" in str(error.value)
+    else:
+        state = worker.load_models(args)
+        assert state["device"] == "cuda:0"
+        assert factory.call_args_list[0].kwargs["vad_kwargs"]["device"] == "cuda:0"
+        assert factory.call_args_list[0].kwargs["punc_kwargs"]["device"] == "cuda:0"
+        assert factory.call_args_list[1].kwargs["device"] == "cuda:0"
 
 
 def test_ui_engine_overrides_persist(qapp, tmp_path, home, monkeypatch):

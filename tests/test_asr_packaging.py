@@ -45,7 +45,50 @@ def test_install_selects_compatible_cuda_build(monkeypatch, device, nvidia, cuda
     monkeypatch.setattr(funasr, "load_cached", lambda: SimpleNamespace(
         gpus=[SimpleNamespace(vendor="nvidia" if nvidia else "intel")], cuda_version=cuda))
     monkeypatch.setattr(funasr, "runtime_info", lambda: {})
+    monkeypatch.setattr(funasr, "nvidia_details", lambda: (cuda if nvidia else "", "", "", []))
     assert funasr.torch_flavor(device) == expected
+
+
+@pytest.mark.parametrize("cached_cuda", [None, "", "invalid"])
+def test_fresh_install_probes_nvidia_before_selecting_cpu(monkeypatch, cached_cuda):
+    cache = None if cached_cuda is None else SimpleNamespace(
+        gpus=[SimpleNamespace(vendor="nvidia")], cuda_version=cached_cuda)
+    monkeypatch.setattr(funasr, "load_cached", lambda: cache)
+    monkeypatch.setattr(funasr, "runtime_info", lambda: {})
+    monkeypatch.setattr(funasr, "nvidia_details", lambda: ("13.3", "610.88", "7.5", ["RTX 2060"]))
+    assert funasr.torch_flavor("auto") == "cu126"
+
+
+def test_auto_installer_upgrades_existing_cpu_runtime(tmp_path, monkeypatch):
+    runtime = tmp_path / "funasr-runtime"
+    runtime.mkdir()
+    python = runtime / "python.exe"
+    python.write_bytes(b"python")
+    monkeypatch.setattr(funasr, "load_cached", lambda: None)
+    monkeypatch.setattr(funasr, "nvidia_details", lambda: ("13.3", "610.88", "7.5", ["RTX 2060"]))
+    monkeypatch.setattr(funasr, "runtime_python", lambda: python)
+    monkeypatch.setattr(funasr, "runtime_dir", lambda: runtime)
+    monkeypatch.setattr(funasr, "runtime_info", lambda: {"torch_version": "2.8.0+cpu", "cuda_version": None})
+    monkeypatch.setattr(funasr, "check_install_space", lambda _: None)
+    monkeypatch.setattr(funasr, "models_ready", lambda: True)
+    monkeypatch.setattr(funasr, "IS_WINDOWS", True)
+    monkeypatch.setattr(funasr, "_embedded_python", lambda *_: python)
+    monkeypatch.setattr(funasr, "_install_environment", lambda: {})
+    monkeypatch.setattr(funasr, "ensure_funasr_models", lambda *_: tmp_path / "models")
+    commands = []
+
+    def run_worker(command, *args, **kwargs):
+        commands.append(command)
+        if "--check" in command:
+            Path(command[command.index("--output") + 1]).write_text(json.dumps({
+                "torch_version": "2.8.0+cu126", "cuda_version": "12.6", "cuda_available": True,
+            }), encoding="utf-8")
+
+    monkeypatch.setattr(funasr, "_worker", run_worker)
+    assert funasr.install_funasr(device="auto") == python
+    torch_command = next(command for command in commands if "torch==2.8.0+cu126" in command)
+    assert "torchaudio==2.8.0+cu126" in torch_command
+    assert torch_command[torch_command.index("--index-url") + 1] == "https://download.pytorch.org/whl/cu126"
 
 
 def test_runtime_and_models_resolve_after_moving_portable_folder(tmp_path, monkeypatch):

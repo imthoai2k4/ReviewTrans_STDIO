@@ -80,6 +80,9 @@ vẫn dùng thư mục dữ liệu người dùng theo quy tắc của app.
 
 Bộ cài **Tự động** ưu tiên PyTorch/torchaudio `2.8.0+cu126` khi phát hiện NVIDIA
 với driver hỗ trợ CUDA 12.6 trở lên; còn lại dùng `2.8.0+cpu`. FunASR là `1.4.26`.
+Bộ dò đọc cả `CUDA Version` và `CUDA UMD Version` từ `nvidia-smi`.
+Khi chưa có cache phần cứng hoặc cache thiếu phiên bản CUDA, bộ cài dò driver
+trực tiếp trước khi chọn bản CPU, kể cả trên bản portable vừa chuyển sang máy khác.
 Trang Tài nguyên hiển thị bản PyTorch và GPU thực tế đã kiểm tra. Cache pip,
 file tạm và cache ASR mới được đặt trong thư mục dữ liệu app, cùng ổ đĩa với bản portable.
 Nhận dạng sau khi tải đủ model không cần tải model lại. Không bật thực thi mã
@@ -93,8 +96,12 @@ Bấm **Dừng** trong hàng đợi sẽ kết thúc tiến trình nhận dạng
 
 Paraformer dùng PyTorch CPU hoặc CUDA.
 Tùy chọn **Tự động** dùng CUDA khi `torch.cuda.is_available()` trả về True;
-**CPU** luôn dùng CPU. Chọn **CUDA** mà PyTorch không có CUDA sẽ báo trong log
-và chạy CPU. Cấu hình Vulkan cũ được chuyển sang Tự động khi nạp cài đặt.
+**CPU** luôn dùng CPU. Chọn **CUDA** yêu cầu GPU khả dụng; nếu runtime là bản CPU
+hoặc CUDA không khởi tạo được, worker báo lỗi cụ thể và dừng nhận dạng.
+Ở chế độ **Tự động**, worker vẫn có thể dùng CPU và ghi rõ lý do trong log.
+Sau khi nạp, worker kiểm tra trọng số Paraformer-zh, FSMN-VAD, CT-Punc và CAM++
+đều nằm trên thiết bị đã chọn; VAD và CT-Punc nhận thiết bị riêng một cách tường minh.
+Cấu hình Vulkan cũ được chuyển sang Tự động khi nạp cài đặt.
 
 Để dùng NVIDIA, chọn **NVIDIA CUDA** trong khung Paraformer ở trang Tài nguyên
 rồi cài lại bộ nhận dạng. Driver cần tương thích CUDA 12.6. Các wheel có kèm

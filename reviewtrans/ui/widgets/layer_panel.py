@@ -14,6 +14,7 @@ from .common import (
     SpinBox,
     form_layout,
     hint,
+    media_picker,
     tool_button,
 )
 
@@ -30,6 +31,7 @@ class LayerPanel(QtWidgets.QWidget):
     def __init__(self, parent=None, *, show_playhead_buttons: bool = True):
         super().__init__(parent)
         self.doc: VideoDoc | None = None
+        self._image_picker: QtWidgets.QFileDialog | None = None
         self.current_time = 0.0
         self._loading = False
         layout = QtWidgets.QVBoxLayout(self)
@@ -259,21 +261,38 @@ class LayerPanel(QtWidgets.QWidget):
     def add_layer(self, kind: str) -> None:
         if not self.doc:
             return
-        layer = Layer(type=kind, start=0.0, end=-1.0)
         if kind == LAYER_IMAGE:
-            path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Chọn ảnh", "", IMAGE_FILTER)
-            if not path:
+            if self._image_picker is not None:
                 return
-            layer.image_path = path
-            layer.name = QtCore.QFileInfo(path).baseName()
-            layer.x, layer.y, layer.w, layer.h = 0.02, 0.03, 0.14, 0.1
-        elif kind == LAYER_TEXT:
+            doc = self.doc
+            dialog = media_picker(self, "Chọn ảnh", IMAGE_FILTER)
+            self._image_picker = dialog
+
+            def selected(path: str) -> None:
+                if path and self.doc is doc:
+                    self._append_layer(Layer(
+                        type=LAYER_IMAGE, start=0.0, end=-1.0, image_path=path,
+                        name=QtCore.QFileInfo(path).baseName(), x=0.02, y=0.03, w=0.14, h=0.1,
+                    ))
+
+            def finished(_result) -> None:
+                self._image_picker = None
+
+            dialog.fileSelected.connect(selected)
+            dialog.finished.connect(finished)
+            dialog.open()
+            return
+        layer = Layer(type=kind, start=0.0, end=-1.0)
+        if kind == LAYER_TEXT:
             layer.text = "Nội dung chữ"
             layer.name = "Chữ"
             layer.x, layer.y, layer.w, layer.h = 0.3, 0.05, 0.4, 0.1
         else:
             layer.name = "Vùng che"
             layer.x, layer.y, layer.w, layer.h = 0.3, 0.4, 0.4, 0.2
+        self._append_layer(layer)
+
+    def _append_layer(self, layer: Layer) -> None:
         self.doc.layers.append(layer)
         self.refresh_list(layer.id)
         self.layersChanged.emit()

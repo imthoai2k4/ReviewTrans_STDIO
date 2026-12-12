@@ -12,6 +12,19 @@ IMAGE_FILTER = "Ảnh (*.png *.jpg *.jpeg *.webp *.bmp *.gif);;Tất cả (*.*)"
 AUDIO_FILTER = "Âm thanh (*.mp3 *.wav *.m4a *.aac *.flac *.ogg);;Tất cả (*.*)"
 
 
+def media_picker(parent, title: str, file_filter: str, *, multiple: bool = False) -> QtWidgets.QFileDialog:
+    # Tránh hộp thoại Windows đồng bộ trên luồng giao diện. Gọi open() sau khi nối signal.
+    dialog = QtWidgets.QFileDialog(parent)
+    dialog.setOption(QtWidgets.QFileDialog.Option.DontUseNativeDialog)
+    dialog.setOption(QtWidgets.QFileDialog.Option.DontUseCustomDirectoryIcons)
+    dialog.setWindowTitle(title)
+    mode = QtWidgets.QFileDialog.FileMode
+    dialog.setFileMode(mode.ExistingFiles if multiple else mode.ExistingFile)
+    dialog.setNameFilter(file_filter)
+    dialog.finished.connect(dialog.deleteLater)
+    return dialog
+
+
 class NoWheelMixin:
     """Không đổi giá trị khi lăn chuột lướt qua (trừ khi đang focus)."""
 
@@ -125,6 +138,7 @@ class PathEdit(QtWidgets.QWidget):
         super().__init__(parent)
         self.mode = mode
         self.file_filter = file_filter
+        self._image_picker: QtWidgets.QFileDialog | None = None
         layout = QtWidgets.QHBoxLayout(self)
         layout.setContentsMargins(0, 0, 0, 0)
         layout.setSpacing(4)
@@ -153,6 +167,21 @@ class PathEdit(QtWidgets.QWidget):
     def _browse(self) -> None:
         if self.mode == "dir":
             path = QtWidgets.QFileDialog.getExistingDirectory(self, "Chọn thư mục", self.value())
+        elif self.file_filter == IMAGE_FILTER:
+            if self._image_picker is not None:
+                return
+            dialog = media_picker(self, "Chọn ảnh", IMAGE_FILTER)
+            self._image_picker = dialog
+            if self.value():
+                dialog.selectFile(self.value())
+            dialog.fileSelected.connect(lambda path: self.set_value(path, emit=True))
+
+            def finished(_result) -> None:
+                self._image_picker = None
+
+            dialog.finished.connect(finished)
+            dialog.open()
+            return
         else:
             path, _ = QtWidgets.QFileDialog.getOpenFileName(self, "Chọn file", self.value(), self.file_filter)
         if path:

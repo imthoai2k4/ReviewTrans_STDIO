@@ -20,7 +20,7 @@ from ..jobs import FunctionThread, run_background
 from ..player.qt_backend import QtCanvas, QtPlayerBackend
 from ..state import AppState
 from ..theme import TEXT_DIM
-from ..widgets.common import VIDEO_FILTER, LogView, error, hint, open_path, push_button, title_label, tool_button
+from ..widgets.common import VIDEO_FILTER, LogView, error, hint, media_picker, open_path, push_button, title_label, tool_button
 from ..widgets.layer_panel import LayerPanel
 
 
@@ -200,6 +200,7 @@ class ToolsPage(QtWidgets.QWidget):
         self.thread: FunctionThread | None = None
         self.started = 0.0
         self.merge_doc = VideoDoc()
+        self._video_picker: QtWidgets.QFileDialog | None = None
         self._preview_path = ""
         self._preview_duration = 0.0
         self._seeking = False
@@ -432,8 +433,17 @@ class ToolsPage(QtWidgets.QWidget):
         return [self.list.item(i).data(QtCore.Qt.ItemDataRole.UserRole) for i in range(self.list.count())]
 
     def add(self) -> None:
-        paths, _ = QtWidgets.QFileDialog.getOpenFileNames(self, "Chọn video", "", VIDEO_FILTER)
-        self.add_paths(paths)
+        if self._video_picker is not None:
+            return
+        dialog = media_picker(self, "Chọn video", VIDEO_FILTER, multiple=True)
+        self._video_picker = dialog
+        dialog.filesSelected.connect(self.add_paths)
+
+        def finished(_result) -> None:
+            self._video_picker = None
+
+        dialog.finished.connect(finished)
+        dialog.open()
 
     def add_paths(self, paths: list[str]) -> None:
         was_empty = self.list.count() == 0

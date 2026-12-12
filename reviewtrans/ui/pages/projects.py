@@ -31,6 +31,7 @@ from ..widgets.common import (
     form_layout,
     hint,
     info,
+    media_picker,
     open_path,
     push_button,
     scroll_wrap,
@@ -588,12 +589,7 @@ class VideosTab(QtWidgets.QWidget):
     def add_videos(self) -> None:
         if self._video_picker is not None:
             return
-        dialog = QtWidgets.QFileDialog(self)
-        dialog.setOption(QtWidgets.QFileDialog.Option.DontUseNativeDialog)
-        dialog.setOption(QtWidgets.QFileDialog.Option.DontUseCustomDirectoryIcons)
-        dialog.setWindowTitle("Chọn video")
-        dialog.setFileMode(QtWidgets.QFileDialog.FileMode.ExistingFiles)
-        dialog.setNameFilter(VIDEO_FILTER)
+        dialog = media_picker(self, "Chọn video", VIDEO_FILTER, multiple=True)
         if self.state.settings.last_project:
             dialog.setDirectory(self.state.settings.last_project)
         self._video_picker = dialog
@@ -601,7 +597,6 @@ class VideosTab(QtWidgets.QWidget):
 
         def finished(_result) -> None:
             self._video_picker = None
-            dialog.deleteLater()
 
         dialog.finished.connect(finished)
         dialog.open()

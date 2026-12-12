@@ -52,9 +52,10 @@ python -m venv .venv
 .venv\Scripts\python main.py
 ```
 
-Piper đã tích hợp trong app và dùng bộ chạy riêng trên Windows x64. Với bản mã nguồn,
-chạy `.venv\Scripts\python scripts\prepare_piper.py` một lần trước khi dùng Piper.
-Bản đóng gói đã kèm bộ chạy này.
+Piper dùng bộ chạy riêng cho Windows x64. App ưu tiên bản đi kèm, tự khôi phục từ ZIP
+đã lưu hoặc tải bản dự phòng từ Hugging Face khi thiếu. Bạn cũng có thể chọn
+**Tài nguyên → Cài bộ chạy Piper**. Để tự tạo bản đi kèm từ mã nguồn, chạy
+`.venv\Scripts\python scripts\prepare_piper.py`.
 
 App tự tải giọng Piper đang chọn và bộ nhận dạng khi cần từ
 [hoangthoai04/ReviewTrans-models](https://huggingface.co/hoangthoai04/ReviewTrans-models),

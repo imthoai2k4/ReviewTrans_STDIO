@@ -5,10 +5,11 @@ chọn **Piper nội bộ** và chọn Ngọc Huyền New, Ban Mai hoặc Mai Ph
 giọng đang dùng trong RAM, đổi model khi cần và thoát khi đóng ReviewTrans.
 
 Mỗi giọng cần một cặp `.onnx` và `.onnx.json`. `runtime/` là Python
-3.11 x64 độc lập với Piper, ONNX Runtime và dữ liệu eSpeak. Khi chạy bản mã nguồn
-trên Windows từ checkout mới, cài thư viện ReviewTrans rồi chạy
-`python scripts/prepare_piper.py` một lần để tạo runtime. Bản build tự thực hiện
-bước này và kèm toàn bộ thư mục bên cạnh ReviewTrans.exe.
+3.11 x64 độc lập với Piper, ONNX Runtime và dữ liệu eSpeak. Trên Windows x64, nếu thiếu
+bộ chạy đi kèm, app tự khôi phục vào `piper-runtime/` trong thư mục dữ liệu khi cần.
+Cũng có thể chọn **Tài nguyên → Cài bộ chạy Piper**. Lần tải đầu cần quyền đọc kho
+Hugging Face nếu chưa có ZIP dự phòng. Bản build chạy `python scripts/prepare_piper.py`
+và kèm bộ chạy cạnh ReviewTrans.exe.
 
 Kho Git chứa mã nguồn, danh sách thư viện và catalog model đã khóa phiên bản.
 App tự tải giọng đang dùng từ kho Hugging Face vào `data/models/piper/`

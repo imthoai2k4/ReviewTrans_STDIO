@@ -87,7 +87,10 @@ class ResourcesPage(QtWidgets.QWidget):
         models_layout.addWidget(self.hf_status)
         piper_row = QtWidgets.QHBoxLayout()
         self.piper_status = QtWidgets.QLabel()
+        self.piper_status.setWordWrap(True)
         piper_row.addWidget(self.piper_status, 1)
+        self.piper_install = push_button("Cài bộ chạy Piper", self.install_piper, "download")
+        piper_row.addWidget(self.piper_install)
         self.piper_voice = ComboBox(list(piper.VOICES.items()))
         profile = state.settings.find_tts(state.settings.default_tts_profile)
         if not profile or profile.kind != "piper_local":
@@ -191,6 +194,14 @@ class ResourcesPage(QtWidgets.QWidget):
             thread.stop_event.set()
 
     def refresh_piper(self, *_args) -> None:
+        if self._piper_thread is not None and self._piper_thread.isRunning():
+            return
+        missing = not piper.worker.runtime_present()
+        self.piper_install.setVisible(missing)
+        if missing:
+            self.piper_status.setText(piper.runtime_hint())
+            self.piper_status.setStyleSheet(f"color: {DANGER};")
+            return
         voice = self.piper_voice.value() or piper.DEFAULT_VOICE
         ready = model_cache.cache.ready([f"piper/{voice}"], bundled=piper.worker.root / "voices")
         self.piper_status.setText("Giọng đã sẵn sàng offline" if ready else "Giọng sẽ được chuẩn bị khi sử dụng")
@@ -214,18 +225,34 @@ class ResourcesPage(QtWidgets.QWidget):
                          lambda _result: finish(), finish)
 
     def download_piper(self) -> None:
+        voice = self.piper_voice.value() or piper.DEFAULT_VOICE
+
+        def prepare(progress, stop):
+            if not piper.worker.runtime_present():
+                piper.install_runtime(progress, stop)
+            return model_cache.cache.ensure([f"piper/{voice}"], progress, stop,
+                                           bundled=piper.worker.root / "voices", force=True)
+
+        self._prepare_piper(prepare)
+
+    def install_piper(self) -> None:
+        self._prepare_piper(piper.install_runtime)
+
+    def _prepare_piper(self, prepare) -> None:
         if self._closing or not self.piper_button.isEnabled():
             return
+        self.piper_install.setEnabled(False)
         self.piper_button.setEnabled(False)
         self.piper_voice.setEnabled(False)
         self.piper_cancel.setEnabled(True)
         self.piper_progress.setValue(0)
         self.piper_progress.setVisible(True)
-        voice = self.piper_voice.value() or piper.DEFAULT_VOICE
 
         def finish(message=""):
             if self._closing:
                 return
+            self._piper_thread = None
+            self.piper_install.setEnabled(True)
             self.piper_button.setEnabled(True)
             self.piper_voice.setEnabled(True)
             self.piper_cancel.setEnabled(False)
@@ -233,10 +260,6 @@ class ResourcesPage(QtWidgets.QWidget):
             self.refresh_piper()
             if message:
                 self.piper_status.setText(message)
-
-        def prepare(progress, stop):
-            return model_cache.cache.ensure([f"piper/{voice}"], progress, stop,
-                                           bundled=piper.worker.root / "voices", force=True)
 
         self._piper_thread = self._background(
             prepare, lambda _result: finish(), finish,

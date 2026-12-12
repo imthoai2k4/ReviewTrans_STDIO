@@ -10,7 +10,9 @@ không phụ thuộc kết nối mạng hoặc token còn hiệu lực để ti�
 2. Nếu máy chưa đăng nhập Hugging Face, vào **Tài nguyên → Kho model**,
    nhập token có quyền đọc kho và bấm **Kết nối**. Có thể dùng token chỉ được cấp quyền đọc
    repo này. Phiên đăng nhập bằng `hf auth login` và biến `HF_TOKEN` cũng được hỗ trợ.
-3. App chuẩn bị giọng Piper mặc định khi mở. Khi chọn giọng khác để đọc, app tự tải giọng đó
+3. Khi mở app hoặc lồng tiếng, nếu thiếu bộ chạy Piper trên Windows x64, app tìm ZIP đã lưu,
+   rồi tải từ kho riêng nếu cần. Bạn cũng có thể bấm **Tài nguyên → Cài bộ chạy Piper**.
+   App chuẩn bị giọng Piper mặc định khi mở. Khi chọn giọng khác để đọc, app tự tải giọng đó
    nếu chưa có. Mỗi giọng khoảng 63,5 MB; không tải cả ba giọng cùng lúc.
 4. Khi chạy nhận dạng lần đầu, app tự chuẩn bị bộ chạy FunASR CPU/CUDA phù hợp
    và bốn model nhận dạng. Có thể cài trước trong **Tài nguyên → Paraformer-zh**.
@@ -36,6 +38,7 @@ models/piper/           trọng số và cấu hình giọng đã tải
 models/funasr/          Paraformer-zh, FSMN-VAD, CT-Punc, CAM++
 models/.state/          kết quả xác minh file cục bộ
 models/.locks/          khóa để các tác vụ/phiên app dùng chung an toàn
+piper-runtime/          ZIP dự phòng và bộ chạy Piper đã khôi phục (khi cần)
 funasr-runtime/        Python, PyTorch và FunASR khi cài theo nhu cầu
 ```
 
@@ -75,6 +78,16 @@ Có thể tải trước từ bản mã nguồn:
 .venv\Scripts\python -m reviewtrans.core.model_cache funasr
 ```
 
-Với source checkout mới, tạo runtime Piper một lần bằng `python scripts/prepare_piper.py`.
+### Bản dự phòng Piper Windows x64
+
+Gói [piper-win-x64-1.8.0.zip](https://huggingface.co/hoangthoai04/ReviewTrans-models/blob/ec7bd1aabb50e537fa3968435143957e3ba216cf/runtimes/piper-win-x64-1.8.0.zip)
+chứa Python 3.11, thư viện Piper, ONNX Runtime, dữ liệu eSpeak và worker, tách riêng với ba giọng.
+App dùng commit và SHA-256 cố định trong `reviewtrans/core/piper_runtime.py`.
+Việc thay đổi bộ chạy không làm mất hiệu lực của các model đã lưu.
+ZIP khoảng 76 MB, bộ chạy giải nén khoảng 164 MB. App giữ ZIP để có thể khôi phục offline.
+Nếu máy không có mạng, chép ZIP nguyên tên vào `piper-runtime/` trong thư mục dữ liệu
+và chuẩn bị sẵn model giọng. App kiểm tra ZIP rồi giải nén trong thư mục tạm trước khi sử dụng.
+
+Với source checkout mới, có thể tự tạo runtime Piper bằng `python scripts/prepare_piper.py`.
 Đóng gói thông thường không kèm trọng số Piper và không cần token khi build.
 Gói `--bundle-asr` vẫn có thể kèm bộ nhận dạng/model đã cài để dùng offline ngay.

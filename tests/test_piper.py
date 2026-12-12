@@ -41,6 +41,48 @@ def test_migrate_known_local_api_in_place(tmp_path):
         assert loaded.tts_profiles[1:] == [remote]
 
 
+def test_missing_piper_stops_before_per_sentence_retries(home, tmp_path, monkeypatch):
+    from reviewtrans.core import piper
+    from reviewtrans.core.models import Segment
+    from reviewtrans.core.pipeline import RunContext, tts
+    from reviewtrans.core.providers import ProviderError
+    from reviewtrans.core.store import ProjectStore
+
+    worker = PiperWorker(tmp_path / "no-runtime")
+    monkeypatch.setattr(piper, "worker", worker)
+    monkeypatch.setenv("HF_HUB_OFFLINE", "1")
+    monkeypatch.setattr(piper.piper_runtime, "IS_WINDOWS", True)
+    store, project = ProjectStore.create(tmp_path, "S05")
+    doc = store.add_video(project, "episode.mp4")
+    ctx = RunContext(store, project, default_settings())
+    segments = [Segment(id=i, text="Xin chào.") for i in range(38)]
+    monkeypatch.setattr(worker, "synthesize", lambda *args: pytest.fail("Không thử lại từng câu"))
+    with pytest.raises(ProviderError, match="offline"):
+        tts.run_tts(ctx, doc, segments)
+    assert not any(s.tts_error for s in segments)
+    assert tts.run_tts(ctx, doc, segments, completed_ids=set(range(38))) == (0, 0)
+
+
+def test_resources_distinguishes_runtime_from_cached_voice(qapp, home, tmp_path, monkeypatch):
+    from reviewtrans.core import piper
+    from reviewtrans.ui.pages.resources import ResourcesPage
+    from reviewtrans.ui.state import AppState
+
+    worker = PiperWorker(tmp_path / "piper_local")
+    monkeypatch.setattr(piper, "worker", worker)
+    monkeypatch.setattr(piper.cache, "ready", lambda *args, **kw: True)
+    page = ResourcesPage(AppState(SettingsStore()))
+    assert "Thiếu bộ chạy" in page.piper_status.text()
+    assert not page.piper_install.isHidden()
+    for name in piper.piper_runtime.REQUIRED:
+        (worker.root / name).parent.mkdir(parents=True, exist_ok=True)
+        (worker.root / name).touch()
+    page.refresh_piper()
+    assert page.piper_install.isHidden()
+    assert "sẵn sàng offline" in page.piper_status.text()
+    page.close()
+
+
 @with_runtime
 def test_resident_worker_switches_voices_and_exits(tmp_path):
     worker = PiperWorker()

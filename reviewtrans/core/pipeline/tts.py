@@ -7,6 +7,7 @@ from math import isfinite
 from pathlib import Path
 from uuid import uuid4
 
+from .. import piper
 from ..audio_quality import audio_quality_error
 from ..config import ProviderProfile
 from ..models import ProjectContext, Segment, VideoDoc
@@ -116,6 +117,13 @@ def run_tts(
     if not jobs:
         ctx.log("Tất cả câu đã có lồng tiếng mới nhất.")
         return 0, 0
+    if profile.kind == "piper_local":
+        # Lỗi bộ chạy ảnh hưởng toàn video. Báo một lần, giữ nguyên cache và lỗi từng câu.
+        ctx.progress(0, "Kiểm tra bộ chạy Piper")
+        call_interruptibly(
+            lambda: piper.install_runtime(lambda _pct, msg: ctx.progress(0, msg), ctx.stop_event),
+            ctx.stop_event,
+        )
     ctx.log(f"Tạo lồng tiếng cho {len(jobs)} câu bằng {profile.name}")
     lock = threading.Lock()
     done = failed = 0

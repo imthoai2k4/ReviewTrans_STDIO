@@ -42,6 +42,7 @@ def main() -> int:
         profile = next((p for p in state.settings.tts_profiles if p.kind == "piper_local"), None)
     voice = profile.option("voice", piper.DEFAULT_VOICE) if profile else piper.DEFAULT_VOICE
     warmup = run_background(lambda progress, stop: piper.worker.preload(voice, progress, stop),
+                            on_done=lambda _result: window.pages["resources"].refresh_piper(),
                             on_error=lambda msg: window.statusBar().showMessage(f"Piper: {msg}"),
                             on_progress=lambda _pct, msg: window.statusBar().showMessage(msg))
 

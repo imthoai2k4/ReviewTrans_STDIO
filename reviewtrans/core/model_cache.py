@@ -57,8 +57,8 @@ def _require_online():
         raise ModelDownloadError("Đang ở chế độ offline nhưng chưa có đủ model. Hãy kết nối Internet để tải model một lần.")
 
 
-def _url(path):
-    return f"{REPO_URL}/resolve/{MODEL_REVISION}/{quote(path, safe='/')}"
+def _url(path, revision=MODEL_REVISION):
+    return f"{REPO_URL}/resolve/{revision}/{quote(path, safe='/')}"
 
 
 def _headers(token):
@@ -268,7 +268,7 @@ class ModelCache:
                         _stop(stop)
                         partial.replace(target)
                     else:
-                        self._download(entry, target, None, stop,
+                        self.download_pinned(entry, target, None, stop,
                                        lambda count, d=done, label=label: progress(
                                            (d + count) * 100 / max(total, 1),
                                            f"Tải {label}: {count / 1e6:.1f}/{entry['size'] / 1e6:.1f} MB"))
@@ -286,7 +286,7 @@ class ModelCache:
             lock.release()
 
     @staticmethod
-    def _download(entry, target, token, stop, progress):
+    def download_pinned(entry, target, token, stop, progress, *, revision=MODEL_REVISION):
         partial = target.with_suffix(target.suffix + ".part")
         for attempt in range(3):
             _stop(stop)
@@ -309,7 +309,7 @@ class ModelCache:
             response = None
             try:
                 response = call_interruptibly(
-                    lambda: requests.get(_url(entry["path"]), headers=headers,
+                    lambda: requests.get(_url(entry["path"], revision), headers=headers,
                                          stream=True, timeout=(10, 30)), stop,
                     discard=lambda result: result.close(),
                 )

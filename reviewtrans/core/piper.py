@@ -10,6 +10,7 @@ import threading
 import time
 from pathlib import Path
 
+from . import piper_runtime
 from .paths import exe_dir
 from .model_cache import cache
 from .proc import StopRequested, subprocess_kwargs
@@ -27,11 +28,19 @@ def voice_id(name: str) -> str:
     return name
 
 
+def runtime_hint() -> str:
+    return "Thiếu bộ chạy Piper. Ứng dụng sẽ tự tải khi dùng hoặc bạn có thể cài ngay trong Tài nguyên."
+
+
+def install_runtime(progress, stop):
+    worker.check_runtime(restore=True, progress=progress, stop=stop)
+
+
 class _Session:
     def __init__(self, root: Path):
         python = root / "runtime" / "python.exe"
         if not python.is_file():
-            raise ProviderError(f"Thiếu runtime Piper tại {python}. Xem hướng dẫn trong piper_local/README.md.")
+            raise ProviderError(runtime_hint())
         self.process = subprocess.Popen(
             [str(python), "-I", "-B", "-X", "utf8", "-u", str(root / "worker.py")],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
@@ -80,16 +89,22 @@ class PiperWorker:
         self._stop = threading.Event()
         self._session: _Session | None = None
 
-    def _request(self, request, stop=None, progress=lambda *_: None):
+    def runtime_present(self) -> bool:
+        return piper_runtime.find(self.root) is not None
+
+    def _request(self, request, stop=None, progress=lambda *_: None, *, restore=True):
         with self._serial:
             if stop is not None and stop.is_set():
                 raise StopRequested()
             if self._stop.is_set():
                 raise StopRequested()
-            if not (self.root / "runtime/python.exe").is_file():
-                raise ProviderError(f"Thiếu runtime Piper tại {self.root / 'runtime/python.exe'}. Xem piper_local/README.md.")
+            download_stop = _DownloadStop(stop, self._stop)
+            runtime = piper_runtime.find(self.root)
+            if runtime is None:
+                if not restore:
+                    raise ProviderError(runtime_hint())
+                runtime = piper_runtime.restore(progress, download_stop)
             if request["command"] != "ping":
-                download_stop = _DownloadStop(stop, self._stop)
                 folder = cache.ensure([f"piper/{request['voice']}"], progress, download_stop,
                                       bundled=self.root / "voices")
                 request = dict(request, models_dir=str(folder.resolve()))
@@ -100,7 +115,7 @@ class PiperWorker:
                     self._session.close(False)
                     self._session = None
                 if self._session is None:
-                    self._session = _Session(self.root)
+                    self._session = _Session(runtime)
                 session = self._session
             try:
                 session.send(request)
@@ -130,8 +145,9 @@ class PiperWorker:
     def preload(self, voice=DEFAULT_VOICE, progress=lambda *_: None, stop=None):
         self._request({"command": "load", "voice": voice_id(voice)}, stop, progress)
 
-    def check_runtime(self):
-        self._request({"command": "ping"})
+    def check_runtime(self, *, restore=False, progress=lambda *_: None, stop=None):
+        # Kiểm tra bộ cài (self-check) phải phát hiện runtime thiếu mà không tải mạng.
+        self._request({"command": "ping"}, stop, progress, restore=restore)
 
     def synthesize(self, text, voice, speed, target, stop=None):
         reply = self._request({"command": "synthesize", "voice": voice_id(voice),

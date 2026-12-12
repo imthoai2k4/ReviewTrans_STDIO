@@ -9,15 +9,20 @@ from unittest.mock import Mock
 
 import pytest
 
-from reviewtrans.core import piper
+from reviewtrans.core import piper, piper_runtime
 from reviewtrans.core.pipeline import funasr
 from reviewtrans.core.proc import StopRequested, ToolMissing
 
 
+def fake_bundle(root):
+    for name in piper_runtime.REQUIRED:
+        (root / name).parent.mkdir(exist_ok=True, parents=True)
+        (root / name).write_bytes(b"runtime")
+
+
 def test_piper_prepares_selected_voice_and_sends_cache_path_to_resident_worker(tmp_path, monkeypatch):
     root = tmp_path / "app/piper_local"
-    (root / "runtime").mkdir(parents=True)
-    (root / "runtime/python.exe").write_bytes(b"runtime")
+    fake_bundle(root)
     folder = tmp_path / "user-data/models/piper"
     ensure = Mock(return_value=folder)
     monkeypatch.setattr(piper.cache, "ensure", ensure)
@@ -51,8 +56,7 @@ def test_piper_prepares_selected_voice_and_sends_cache_path_to_resident_worker(t
 
 def test_closing_piper_cancels_download_before_launching_child(tmp_path, monkeypatch):
     root = tmp_path / "piper_local"
-    (root / "runtime").mkdir(parents=True)
-    (root / "runtime/python.exe").write_bytes(b"runtime")
+    fake_bundle(root)
     worker = piper.PiperWorker(root)
 
     def ensure(_ids, _progress, stop, **_kwargs):

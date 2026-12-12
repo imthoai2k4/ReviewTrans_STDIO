@@ -128,8 +128,25 @@ dùng chung ngữ cảnh dịch.
 - **Chạy hàng loạt**: tích các bước cần chạy, chọn **Chạy video đã chọn** hoặc **Chạy tất cả video**.
   Để tích **Chỉ phần còn thiếu** thì những câu đã dịch hoặc đã lồng tiếng sẽ không làm lại.
 
-Dữ liệu project nằm trọn trong thư mục project (`project.json`, `context.json`, `videos\…`, `output\`), nên có thể
-sao lưu hoặc mang sang máy khác nguyên thư mục.
+Thư mục project lưu `project.json`, `context.json`, `videos\…` và `output\`. Khi sao lưu, hãy giữ cả video nguồn
+và thư viện mẫu nếu project dùng ảnh từ thư viện.
+
+### Dùng lại cài đặt hàng loạt cho nhiều project
+
+1. Trong **Project → Chạy hàng loạt → Cài đặt chung…**, chỉnh âm thanh gốc, phụ đề và layer.
+   Ở tab **Cài đặt Layer**, chọn tỷ lệ khung xem trước phù hợp với video. Bật **Áp dụng layer chung**
+   nếu muốn dùng bộ layer này thay cho layer riêng của từng video.
+2. Chọn **Lưu mẫu mới…**, đặt tên dễ nhận biết như “Phim dọc 9:16”. Ứng dụng sao chép ảnh và logo vào thư viện.
+3. Tích **Mặc định cho project mới**. Mẫu mặc định có dấu ★. Chọn **Lưu và dùng khi chạy** để áp dụng cho project hiện tại.
+4. Ở project chưa có cấu hình, tích **Áp dụng cài đặt chung** để nạp bản sao của mẫu mặc định.
+   Kiểm tra tóm tắt và cảnh báo tỷ lệ trước khi chạy. Bỏ tích rồi bật lại sẽ khôi phục bản riêng của project.
+
+**Lưu và dùng khi chạy** chỉ thay đổi project đang mở. Để thay đổi mẫu cho các project sau, chọn **Cập nhật mẫu**.
+Trong **Quản lý**, bạn có thể nạp lại bản đã lưu, đổi tên, nhân bản hoặc xóa mẫu. Thay đổi thư viện và lựa chọn
+mặc định được lưu ngay, kể cả khi bấm **Hủy** để bỏ thay đổi của project. Xóa mẫu vẫn giữ ảnh cho project cũ.
+
+Thư viện nằm trong `batch_presets` ở thư mục dữ liệu ứng dụng, gồm `presets.json` và `assets\`.
+Nếu chuyển máy, sao chép cả thư viện và kiểm tra lại đường dẫn ảnh của project cũ.
 
 ## 5. Ngữ cảnh chung
 

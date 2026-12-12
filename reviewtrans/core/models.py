@@ -241,6 +241,9 @@ class BatchSettings:
     style: SubtitleStyle = field(default_factory=SubtitleStyle)
     apply_layers: bool = False
     layers: list[Layer] = field(default_factory=list)
+    preview_aspect: str = "16:9"
+    preset_id: str = ""
+    preset_name: str = ""
 
     @classmethod
     def from_template(cls, template: VideoTemplate) -> BatchSettings:

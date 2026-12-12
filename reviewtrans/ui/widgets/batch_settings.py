@@ -4,7 +4,9 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 
 from ...core.models import BatchSettings, Segment, SubtitleStyle, VideoDoc, clone
 from ..player.canvas import OverlayMixin
+from ..theme import WARNING
 from .audio_panel import ORIGINAL_MODES
+from .batch_presets import BatchPresetBar
 from .common import ColorButton, ComboBox, DoubleSpinBox, FontCombo, SpinBox, form_layout, hint
 from .layer_panel import LayerPanel
 from .style_editor import POSITIONS, StylePreview
@@ -58,13 +60,23 @@ class LayerBackdropCanvas(OverlayMixin, QtWidgets.QWidget):
         self.overlay_mouse_release(event)
 
 
+ASPECTS = {"16:9": (1920, 1080), "9:16": (1080, 1920), "1:1": (1080, 1080), "4:3": (1440, 1080)}
+
+
+def aspect_warning(aspect: str, ratios: list[float]) -> str:
+    w, h = ASPECTS.get(aspect, ASPECTS["16:9"])
+    count = sum(abs(ratio / (w / h) - 1) > 0.03 for ratio in ratios)
+    return f"{count} video khác tỷ lệ {aspect}. Kiểm tra vị trí logo, vùng che và phụ đề trước khi chạy." if count else ""
+
+
 class BatchSettingsDialog(QtWidgets.QDialog):
     """Các cài đặt chính của Editor cho một lượt chạy hàng loạt."""
 
-    def __init__(self, settings: BatchSettings, presets: list[SubtitleStyle], parent=None):
+    def __init__(self, settings: BatchSettings, presets: list[SubtitleStyle], parent=None, *, ratios=None):
         super().__init__(parent)
         self.setWindowTitle("Cài đặt chung cho video")
-        self.resize(940, 620)
+        self.resize(980, 680)
+        self._ratios = ratios or []
         self._settings = clone(settings)
         self._presets = clone(presets)
         self._style = clone(settings.style)
@@ -73,10 +85,9 @@ class BatchSettingsDialog(QtWidgets.QDialog):
         self._loading = False
 
         layout = QtWidgets.QVBoxLayout(self)
-        layout.addWidget(hint(
-            "Áp dụng cho tất cả video khi chạy hàng loạt, hoặc chỉ các video đã chọn. "
-            "Cài đặt được lưu theo project; các thay đổi có hiệu lực ở lần chạy tiếp theo."
-        ))
+        self.aspect_note = hint("")
+        self.aspect_note.setStyleSheet(f"color: {WARNING}")
+        layout.addWidget(self.aspect_note)
 
         # ---- 3 nút chuyển tab nằm giữa cửa sổ
         nav_row = QtWidgets.QHBoxLayout()
@@ -201,7 +212,10 @@ class BatchSettingsDialog(QtWidgets.QDialog):
         layer_preview_box = QtWidgets.QGroupBox("Xem trước layer")
         lp_layout = QtWidgets.QVBoxLayout(layer_preview_box)
         lp_bar = QtWidgets.QHBoxLayout()
-        self.preview_aspect = ComboBox([("16:9", "16:9 (Ngang)"), ("9:16", "9:16 (Dọc)")])
+        self.preview_aspect = ComboBox([
+            ("16:9", "16:9 (Ngang)"), ("9:16", "9:16 (Dọc)"), ("1:1", "1:1 (Vuông)"), ("4:3", "4:3"),
+        ])
+        self.preview_aspect.set_value(settings.preview_aspect)
         self.show_sample_sub = QtWidgets.QCheckBox("Hiện kèm phụ đề mẫu")
         self.show_sample_sub.setChecked(True)
         lp_bar.addWidget(QtWidgets.QLabel("Khung"))
@@ -259,7 +273,24 @@ class BatchSettingsDialog(QtWidgets.QDialog):
         self.layer_panel.layerChanged.connect(self._on_layer_edited)
         self.layer_panel.layerSelected.connect(self._select_layer)
 
+        self._on_aspect_changed()
         self._update_controls()
+        self.preset_bar = BatchPresetBar(self._form_settings, self._load_batch_settings)
+        layout.insertWidget(0, self.preset_bar)
+
+    def _load_batch_settings(self, settings: BatchSettings) -> None:
+        self._settings = settings
+        self.original_mode.set_value(settings.original_mode)
+        self.original_volume.setValue(settings.original_volume)
+        self.hide_subtitles.setChecked(not settings.subtitles)
+        self._style = clone(settings.style)
+        self.apply_layers.setChecked(settings.apply_layers)
+        self._layer_doc.layers = clone(settings.layers)
+        self._layer_count = len(settings.layers)
+        self.layer_panel.set_document(self._layer_doc)
+        self._select_layer(self.layer_panel.current_id())
+        self.preview_aspect.set_value(settings.preview_aspect)
+        self._load_style()
 
     def _select_layer(self, layer_id: str) -> None:
         self.layer_preview.select_layer(layer_id)
@@ -285,10 +316,11 @@ class BatchSettingsDialog(QtWidgets.QDialog):
         self.layer_preview.update()
 
     def _on_aspect_changed(self, *_args) -> None:
-        if self.preview_aspect.value() == "9:16":
-            self._layer_doc.width, self._layer_doc.height = 1080, 1920
-        else:
-            self._layer_doc.width, self._layer_doc.height = 1920, 1080
+        aspect = self.preview_aspect.value()
+        self._layer_doc.width, self._layer_doc.height = ASPECTS[aspect]
+        warning = aspect_warning(aspect, self._ratios)
+        self.aspect_note.setText(warning)
+        self.aspect_note.setVisible(bool(warning))
         self.layer_preview.invalidate_images()
         self.layer_preview.update()
 
@@ -349,7 +381,7 @@ class BatchSettingsDialog(QtWidgets.QDialog):
         self.bg_opacity.setEnabled(self.bg_enabled.isChecked())
         self._sync_layer_preview_subtitles()
 
-    def settings(self) -> BatchSettings:
+    def _form_settings(self) -> BatchSettings:
         settings = clone(self._settings)
         settings.enabled = True
         settings.original_mode = self.original_mode.value()
@@ -358,4 +390,13 @@ class BatchSettingsDialog(QtWidgets.QDialog):
         settings.style = clone(self._style)
         settings.apply_layers = self.apply_layers.isChecked()
         settings.layers = clone(self._layer_doc.layers)
+        settings.preview_aspect = self.preview_aspect.value()
+        return settings
+
+    def settings(self) -> BatchSettings:
+        settings = self._form_settings()
+        bar = self.preset_bar
+        if bar.isEnabled():
+            settings.preset_id = bar.active
+            settings.preset_name = bar.library.items[bar.active].preset_name if bar.active else ""
         return settings

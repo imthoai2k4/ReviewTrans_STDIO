@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
+from ...core.batch_presets import BatchPresets
 from ...core.config import ASR_ENGINES, LLM_KINDS
 from ...core.context_merge import apply_suggestions, merge_context_edits
 from ...core.langs import SOURCE_LANGUAGES, TARGET_LANGUAGES, display_name
@@ -20,8 +21,8 @@ from ...core.store import ProjectStore
 from ..icons import icon
 from ..jobs import run_background
 from ..state import AppState
-from ..theme import STATE_COLORS, TEXT_DIM
-from ..widgets.batch_settings import BatchSettingsDialog
+from ..theme import STATE_COLORS, TEXT_DIM, WARNING
+from ..widgets.batch_settings import BatchSettingsDialog, aspect_warning
 from ..widgets.common import (
     VIDEO_FILTER,
     ComboBox,
@@ -316,15 +317,20 @@ class VideosTab(QtWidgets.QWidget):
         self.batch_toggle = tool_button("up", "Thu gọn / mở rộng phần chọn bước", self._toggle_batch_panel, checkable=True, text="Thu gọn")
         settings_row.addWidget(self.batch_toggle)
         self.batch_enabled = QtWidgets.QCheckBox("Áp dụng cài đặt chung")
-        self.batch_enabled.setToolTip("Dùng chung âm lượng video gốc và kiểu phụ đề khi chạy từ đây.")
+        self.batch_enabled.setToolTip("Lần đầu bật sẽ nạp mẫu mặc định nếu có. Bật lại sẽ dùng cài đặt đã lưu của project.")
         self.batch_enabled.toggled.connect(self._toggle_batch_settings)
         settings_row.addWidget(self.batch_enabled)
         settings_row.addWidget(push_button("Cài đặt chung…", self.edit_batch_settings, "settings"))
         self.batch_summary = hint("")
+        self.batch_summary.setTextFormat(QtCore.Qt.TextFormat.PlainText)
         settings_row.addWidget(self.batch_summary, 1)
         settings_row.addWidget(push_button("Chạy video đã chọn", lambda: self.run(selected=True), "run"))
         settings_row.addWidget(push_button("Chạy tất cả video", lambda: self.run(selected=False), "run", "Primary"))
         batch_layout.addLayout(settings_row)
+        self.batch_warning = hint("")
+        self.batch_warning.setStyleSheet(f"color: {WARNING}")
+        self.batch_warning.hide()
+        batch_layout.addWidget(self.batch_warning)
 
         self.batch_steps_widget = QtWidgets.QWidget()
         run_layout = QtWidgets.QHBoxLayout(self.batch_steps_widget)
@@ -361,7 +367,6 @@ class VideosTab(QtWidgets.QWidget):
             self._remove_table_rows(removed)
             return
         project, store = self.state.project, self.state.store
-        self._refresh_batch_settings()
         root = store.root if store else None
         same_project = root == self._selection_project
         checked = set(self.checked_ids()) if same_project else set()
@@ -386,6 +391,7 @@ class VideosTab(QtWidgets.QWidget):
                         self.table.setItem(row, 2, QtWidgets.QTableWidgetItem(ref.name))
                         continue
                     meta = {
+                        "ratio": doc.width / doc.height if doc.width and doc.height else 0,
                         "source": doc.source_path,
                         "output": doc.last_output,
                         "error_stages": [s for s in STAGES if doc.stage(s) == "error"],
@@ -418,6 +424,7 @@ class VideosTab(QtWidgets.QWidget):
         finally:
             blocker.unblock()
             self.table.setUpdatesEnabled(True)
+        self._refresh_batch_settings()
         self._apply_filter()
         self._update_selection_summary()
 
@@ -447,6 +454,7 @@ class VideosTab(QtWidgets.QWidget):
                 number = self.table.item(row, 1)
                 if number is not None:
                     number.setText(str(row + 1))
+        self._refresh_batch_settings()
         self._update_selection_summary()
 
     @staticmethod
@@ -783,6 +791,9 @@ class VideosTab(QtWidgets.QWidget):
         )
         self.state.navigateRequested.emit("queue")
 
+    def _video_ratios(self) -> list[float]:
+        return [ratio for row in range(self.table.rowCount()) if (ratio := self._row_meta(row).get("ratio"))]
+
     def _refresh_batch_settings(self) -> None:
         project = self.state.project
         settings = project.batch_settings if project else None
@@ -790,6 +801,7 @@ class VideosTab(QtWidgets.QWidget):
         self.batch_enabled.blockSignals(True)
         self.batch_enabled.setChecked(enabled)
         self.batch_enabled.blockSignals(False)
+        self.batch_warning.hide()
         if not enabled:
             self.batch_summary.setText("Dùng cài đặt riêng của từng video trong Editor.")
             return
@@ -805,14 +817,26 @@ class VideosTab(QtWidgets.QWidget):
             f"  |  {sum(1 for layer in settings.layers if layer.enabled)} layer"
             if settings.apply_layers else ""
         )
-        self.batch_summary.setText(f"{audio}  |  {subtitles}{layers}")
+        source = f"Từ mẫu “{settings.preset_name}”  |  " if settings.preset_name else ""
+        self.batch_summary.setText(f"{source}{audio}  |  {subtitles}{layers}")
+        if settings.preset_id or settings.apply_layers:
+            warning = aspect_warning(settings.preview_aspect, self._video_ratios())
+            self.batch_warning.setText(warning)
+            self.batch_warning.setVisible(bool(warning))
 
     def _toggle_batch_settings(self, enabled: bool) -> None:
         project = self.state.project
         if not project:
             return
         if project.batch_settings is None:
-            project.batch_settings = BatchSettings.from_template(project.template)
+            if not enabled:
+                return
+            try:
+                project.batch_settings = BatchPresets().default() or BatchSettings.from_template(project.template)
+            except (OSError, ValueError) as exc:
+                self._refresh_batch_settings()
+                error(self, f"Không nạp được mẫu mặc định. Mở Cài đặt chung để cấu hình riêng.\n{exc}")
+                return
         project.batch_settings.enabled = enabled
         self.state.save_project()
 
@@ -821,7 +845,7 @@ class VideosTab(QtWidgets.QWidget):
         if not project:
             return
         settings = project.batch_settings or BatchSettings.from_template(project.template)
-        dialog = BatchSettingsDialog(settings, self.state.settings.subtitle_presets, self)
+        dialog = BatchSettingsDialog(settings, self.state.settings.subtitle_presets, self, ratios=self._video_ratios())
         if dialog.exec() == QtWidgets.QDialog.DialogCode.Accepted:
             project.batch_settings = dialog.settings()
             self.state.save_project()

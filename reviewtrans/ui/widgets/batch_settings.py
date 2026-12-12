@@ -214,7 +214,7 @@ class BatchSettingsDialog(QtWidgets.QDialog):
         self.layer_preview.set_document(self._layer_doc, [Segment(id=1, start=0.0, end=60.0, text=self._preview_text)])
         self.layer_preview.set_time(1.0)
         lp_layout.addWidget(self.layer_preview, 1)
-        lp_layout.addWidget(hint("Kéo thả hoặc đổi kích thước layer trực tiếp trên nền xem trước."))
+        lp_layout.addWidget(hint("Kéo ảnh hoặc chữ sát mép. Giữ Alt khi kéo để cho phép cắt bớt nội dung."))
         layer_split.addWidget(layer_preview_box)
         layer_split.setSizes([430, 460])
         layer_page_layout.addWidget(layer_split, 1)

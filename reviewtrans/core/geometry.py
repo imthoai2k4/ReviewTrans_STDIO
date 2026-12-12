@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 
-from .models import LAYER_IMAGE, Layer, SubtitleStyle
+from .models import LAYER_BLUR, LAYER_IMAGE, Layer, SubtitleStyle
 
 REFERENCE_HEIGHT = 1080.0
 
@@ -14,17 +14,18 @@ def scale_factor(video_height: int) -> float:
 def layer_rect(
     layer: Layer, width: int, height: int, image_size: tuple[int, int] | None = None
 ) -> tuple[int, int, int, int]:
-    """Hình chữ nhật của layer theo pixel video (x, y, w, h), đã kẹp trong khung."""
+    """Giữ kích thước ảnh/chữ khi tràn mép. Chỉ vùng crop của hiệu ứng phải nằm trong video."""
     x = int(round(layer.x * width))
     y = int(round(layer.y * height))
     w = max(2, int(round(layer.w * width)))
     h = max(2, int(round(layer.h * height)))
     if layer.type == LAYER_IMAGE and layer.keep_aspect and image_size and image_size[0] > 0:
         h = max(2, int(round(w * image_size[1] / image_size[0])))
-    x = max(0, min(width - 2, x))
-    y = max(0, min(height - 2, y))
-    w = min(w, width - x)
-    h = min(h, height - y)
+    if layer.type == LAYER_BLUR:
+        x = max(0, min(width - 2, x))
+        y = max(0, min(height - 2, y))
+        w = min(w, width - x)
+        h = min(h, height - y)
     # yuv420 cần kích thước chẵn khi crop
     return x, y, w - (w % 2), h - (h % 2)
 

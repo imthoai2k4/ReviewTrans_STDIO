@@ -7,7 +7,7 @@ from PyQt6 import QtCore, QtGui
 
 from ...core.geometry import layer_rect
 from ...core.models import LAYER_BLUR, LAYER_IMAGE, LAYER_TEXT, Layer, Segment, VideoDoc
-from ...core.raster import image_size, paint_subtitle, paint_text_layer, qcolor
+from ...core.raster import image_size, paint_subtitle, qcolor, text_layer_image
 from ..theme import ACCENT
 
 HANDLE = 6
@@ -18,6 +18,35 @@ _HANDLE_CURSORS = [
     QtCore.Qt.CursorShape.SizeFDiagCursor, QtCore.Qt.CursorShape.SizeVerCursor,
     QtCore.Qt.CursorShape.SizeBDiagCursor, QtCore.Qt.CursorShape.SizeHorCursor,
 ]
+
+
+def _visible_bounds(image: QtGui.QImage) -> QtCore.QRectF:
+    """Biên các pixel có alpha, tính theo tỉ lệ trong ảnh. Chỉ đo khi bắt đầu kéo."""
+    full = QtCore.QRectF(0, 0, 1, 1)
+    if image.isNull() or not image.hasAlphaChannel():
+        return full
+    alpha = image.convertToFormat(QtGui.QImage.Format.Format_Alpha8)
+    width, height = alpha.width(), alpha.height()
+    left, top, right, bottom = width, height, 0, 0
+    for y in range(height):
+        row = alpha.constScanLine(y).asstring(width)
+        start = width - len(row.lstrip(b"\0"))
+        if start == width:
+            continue
+        left, right = min(left, start), max(right, len(row.rstrip(b"\0")))
+        top, bottom = min(top, y), y + 1
+    if not right:
+        return full
+    return QtCore.QRectF(left / width, top / height, (right - left) / width, (bottom - top) / height)
+
+
+def _drag_position(value: float, start: float, end: float, free: bool) -> float:
+    # Giữ phần nhìn thấy trong video. Alt cho phép cắt nhưng vẫn chừa chỗ để kéo lại.
+    low, high = -start, 1.0 - end
+    if free or low > high:
+        margin = min(0.02, end - start)
+        low, high = margin - end, 1.0 - margin - start
+    return min(high, max(low, value))
 
 
 class CanvasEvents(QtCore.QObject):
@@ -133,6 +162,8 @@ class OverlayMixin:
         frame_rect = frame_rect or vr
         painter.setRenderHint(QtGui.QPainter.RenderHint.Antialiasing)
         painter.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
+        painter.save()
+        painter.setClipRect(vr, QtCore.Qt.ClipOperation.IntersectClip)
         for layer in self._active_layers():
             rect = self.layer_widget_rect(layer)
             if layer.type == LAYER_BLUR:
@@ -147,18 +178,21 @@ class OverlayMixin:
                 else:
                     self._placeholder(painter, rect, "Ảnh")
             elif layer.type == LAYER_TEXT:
+                vw, vh = self.video_size()
+                _, _, w, h = layer_rect(layer, vw, vh)
                 key = (
                     "text", layer.text, layer.font_family, layer.font_size, layer.bold, layer.italic,
                     layer.text_color, layer.outline_color, layer.outline_width, layer.bg_enabled,
                     layer.bg_color, layer.bg_opacity, layer.align, layer.opacity,
-                    round(rect.width()), round(rect.height()), round(vr.height()),
+                    w, h, vh, round(rect.width()), round(rect.height()),
                 )
                 size = QtCore.QSizeF(rect.width(), rect.height())
                 image = self._cached_overlay(
                     key, size,
-                    lambda p, l=layer, sz=size: paint_text_layer(p, QtCore.QRectF(QtCore.QPointF(0, 0), sz), l, vr.height() / 1080.0),
+                    lambda p: p.drawImage(QtCore.QRectF(QtCore.QPointF(), size), text_layer_image(layer, w, h, vh)),
                 )
-                painter.drawImage(rect.topLeft(), image)
+                painter.drawImage(rect, image)
+        painter.restore()
         if self.doc.tracks.subtitles:
             seg = self.current_segment()
             if seg is not None:
@@ -185,6 +219,7 @@ class OverlayMixin:
             image.setDevicePixelRatio(ratio)
             image.fill(QtCore.Qt.GlobalColor.transparent)
             painter = QtGui.QPainter(image)
+            painter.setRenderHint(QtGui.QPainter.RenderHint.SmoothPixmapTransform)
             draw(painter)
             painter.end()
             if len(self._overlay_cache) > 64:
@@ -316,6 +351,19 @@ class OverlayMixin:
             "id": layer.id, "handle": handle, "start": QtCore.QPointF(pos),
             "orig": (layer.x, layer.y, layer.w, layer.h), "moved": False,
         }
+        if handle == -1 and layer.type != LAYER_BLUR:
+            vw, vh = self.video_size()
+            size = self._image_size(layer.image_path) if layer.type == LAYER_IMAGE and layer.image_path else None
+            _, _, w, h = layer_rect(layer, vw, vh, size)
+            if layer.type == LAYER_TEXT:
+                image = text_layer_image(layer, w, h, vh)
+            else:
+                pixmap = self._pixmap(layer.image_path)
+                image = pixmap.toImage() if pixmap is not None else QtGui.QImage()
+            bounds = _visible_bounds(image)
+            self._drag["bounds"] = QtCore.QRectF(
+                bounds.x() * w / vw, bounds.y() * h / vh, bounds.width() * w / vw, bounds.height() * h / vh,
+            )
 
     def overlay_mouse_move(self, event: QtGui.QMouseEvent) -> None:
         pos = event.position()
@@ -331,19 +379,24 @@ class OverlayMixin:
         x, y, w, h = self._drag["orig"]
         handle = self._drag["handle"]
         min_size = 0.01
-        if handle == -1:
+        if handle == -1 and layer.type != LAYER_BLUR:
+            bounds = self._drag["bounds"]
+            free = bool(event.modifiers() & QtCore.Qt.KeyboardModifier.AltModifier)
+            layer.x = _drag_position(x + dx, bounds.left(), bounds.right(), free)
+            layer.y = _drag_position(y + dy, bounds.top(), bounds.bottom(), free)
+        elif handle == -1:
             layer.x = min(max(0.0, x + dx), max(0.0, 1.0 - w))
             layer.y = min(max(0.0, y + dy), max(0.0, 1.0 - h))
         else:
             left, top, right, bottom = x, y, x + w, y + h
             if handle in (0, 6, 7):
-                left = min(max(0.0, left + dx), right - min_size)
+                left = min(max(0.0 if layer.type == LAYER_BLUR else right - 1, left + dx), right - min_size)
             if handle in (2, 3, 4):
-                right = max(min(1.0, right + dx), left + min_size)
+                right = max(min(1.0 if layer.type == LAYER_BLUR else left + 1, right + dx), left + min_size)
             if handle in (0, 1, 2):
-                top = min(max(0.0, top + dy), bottom - min_size)
+                top = min(max(0.0 if layer.type == LAYER_BLUR else bottom - 1, top + dy), bottom - min_size)
             if handle in (4, 5, 6):
-                bottom = max(min(1.0, bottom + dy), top + min_size)
+                bottom = max(min(1.0 if layer.type == LAYER_BLUR else top + 1, bottom + dy), top + min_size)
             layer.x, layer.y, layer.w, layer.h = left, top, right - left, bottom - top
         self._drag["moved"] = True
         self.events.layerMoving.emit(layer.id)

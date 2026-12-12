@@ -84,6 +84,8 @@ class LayerPanel(QtWidgets.QWidget):
         time_row.addWidget(set_end)
         self.x = DoubleSpinBox(0, 100, 0, 0.5, 1, " %")
         self.y = DoubleSpinBox(0, 100, 0, 0.5, 1, " %")
+        for spin in (self.x, self.y):
+            spin.setToolTip("Ảnh và chữ có thể dùng tọa độ âm để đưa phần khung thừa ra ngoài video.")
         self.w = DoubleSpinBox(0.5, 100, 10, 0.5, 1, " %")
         self.h = DoubleSpinBox(0.5, 100, 10, 0.5, 1, " %")
         pos_row = QtWidgets.QHBoxLayout()
@@ -363,6 +365,8 @@ class LayerPanel(QtWidgets.QWidget):
         self.to_end.setChecked(layer.end < 0)
         self.end.setEnabled(layer.end >= 0)
         self.end.setValue(layer.end if layer.end >= 0 else (self.doc.duration if self.doc else 0))
+        for spin in (self.x, self.y):
+            spin.setMinimum(0 if layer.type == LAYER_BLUR else -100)
         self.x.setValue(layer.x * 100)
         self.y.setValue(layer.y * 100)
         self.w.setValue(layer.w * 100)
@@ -402,10 +406,16 @@ class LayerPanel(QtWidgets.QWidget):
         layer.start = self.start.value()
         self.end.setEnabled(not self.to_end.isChecked())
         layer.end = -1.0 if self.to_end.isChecked() else max(layer.start + 0.1, self.end.value())
-        layer.x = self.x.value() / 100
-        layer.y = self.y.value() / 100
-        layer.w = self.w.value() / 100
-        layer.h = self.h.value() / 100
+        # Các ô chỉ hiển thị một chữ số thập phân. Giữ tọa độ chính xác khi sửa thuộc tính khác.
+        sender = self.sender()
+        if sender is self.x:
+            layer.x = self.x.value() / 100
+        elif sender is self.y:
+            layer.y = self.y.value() / 100
+        elif sender is self.w:
+            layer.w = self.w.value() / 100
+        elif sender is self.h:
+            layer.h = self.h.value() / 100
         layer.opacity = self.opacity.value() / 100
         layer.image_path = self.image_path.value()
         layer.keep_aspect = self.keep_aspect.isChecked()

@@ -186,14 +186,19 @@ def paint_text_layer(painter: QtGui.QPainter, rect: QtCore.QRectF, layer: Layer,
     painter.restore()
 
 
-def render_text_layer_png(layer: Layer, width: int, height: int, target: Path) -> tuple[int, int, int, int]:
-    """Raster layer chữ ra PNG đúng kích thước pixel trong video. Trả về rect (x, y, w, h)."""
-    x, y, w, h = layer_rect(layer, width, height)
+def text_layer_image(layer: Layer, w: int, h: int, video_height: int) -> QtGui.QImage:
     image = QtGui.QImage(w, h, QtGui.QImage.Format.Format_ARGB32_Premultiplied)
     image.fill(QtCore.Qt.GlobalColor.transparent)
     painter = QtGui.QPainter(image)
-    paint_text_layer(painter, QtCore.QRectF(0, 0, w, h), layer, height / 1080.0)
+    paint_text_layer(painter, QtCore.QRectF(0, 0, w, h), layer, video_height / 1080.0)
     painter.end()
+    return image
+
+
+def render_text_layer_png(layer: Layer, width: int, height: int, target: Path) -> tuple[int, int, int, int]:
+    """Raster layer chữ ra PNG đúng kích thước pixel trong video. Trả về rect (x, y, w, h)."""
+    x, y, w, h = layer_rect(layer, width, height)
+    image = text_layer_image(layer, w, h, height)
     target.parent.mkdir(parents=True, exist_ok=True)
     if not image.save(str(target), "PNG"):
         raise RuntimeError(f"Không lưu được {target}")

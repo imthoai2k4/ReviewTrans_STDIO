@@ -69,7 +69,7 @@ def test_wrap_text():
 
 
 def test_layer_rect_even_and_clamped():
-    layer = Layer(x=0.9, y=0.9, w=0.5, h=0.5)
+    layer = Layer(type="blur", x=0.9, y=0.9, w=0.5, h=0.5)
     x, y, w, h = layer_rect(layer, 1920, 1080)
     assert x + w <= 1920 and y + h <= 1080 and w % 2 == 0 and h % 2 == 0
     image = Layer(type="image", x=0, y=0, w=0.1, keep_aspect=True)

@@ -114,7 +114,7 @@ class Layer:
     enabled: bool = True
     start: float = 0.0
     end: float = -1.0  # -1 = tới hết video
-    # Hình chữ nhật chuẩn hoá theo khung video (0..1)
+    # Tỉ lệ theo khung video. Ảnh và chữ có thể có X/Y âm khi tràn mép.
     x: float = 0.05
     y: float = 0.05
     w: float = 0.2

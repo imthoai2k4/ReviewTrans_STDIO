@@ -9,7 +9,7 @@ mainFile = files.BuildPath(appDir, "main.py")
 
 If Not files.FileExists(python) Then
     MsgBox "Khong tim thay Python: " & python & vbCrLf & _
-        "Hay tao moi truong .venv va cai thu vien truoc khi chay.", vbCritical, "ReviewTrans"
+        "Hay nhap dup setup.cmd de cai dat truoc khi chay.", vbCritical, "ReviewTrans"
     WScript.Quit 1
 End If
 

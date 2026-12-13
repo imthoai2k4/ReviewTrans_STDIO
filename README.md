@@ -45,16 +45,17 @@ GitHub Actions chạy kiểm thử cho mỗi thay đổi trên `main` và pull r
 
 📖 **[Hướng dẫn sử dụng đầy đủ (có ảnh minh hoạ)](docs/huong-dan-su-dung.md)**
 
-## Chạy từ mã nguồn
+## Cài đặt sau khi clone trên Windows x64
 
-Sau khi cài thư viện, nhấp đúp `run.vbs` để mở ứng dụng trực tiếp, không mở PowerShell hay cửa sổ dòng lệnh.
-File này dùng Python trong `.venv` và vẫn chạy đúng khi tạo shortcut ra Desktop.
+1. Cài Git và [Python 64-bit](https://www.python.org/downloads/windows/) từ 3.11 trở lên.
+   Khuyến nghị Python 3.11 như môi trường kiểm thử của dự án. Chọn **Add Python to PATH** khi cài.
+2. Chạy `git clone https://github.com/imthoai2k4/ReviewTrans_STDIO.git` và mở thư mục `ReviewTrans_STDIO`.
+3. Nhấp đúp **`setup.cmd`**. Script tạo hoặc dùng lại `.venv`, cài thư viện và kiểm tra các thành phần của app.
+   Có thể chạy lại sau khi cập nhật mã nguồn. Nếu `.venv` bị hỏng, script dừng để bạn đổi tên thư mục cũ.
+4. Khi cài xong, nhấp đúp **`run.vbs`** để mở app. Dùng `run.cmd` nếu muốn xem thông báo trong cửa sổ dòng lệnh.
 
-```bash
-python -m venv .venv
-.venv\Scripts\pip install -r requirements.txt
-.venv\Scripts\python main.py
-```
+Khi chạy bằng PowerShell, dùng `.\setup.cmd --no-pause` để tự thoát sau khi kiểm tra.
+Báo cáo kiểm tra nằm trong `.venv\setup-check.json`. Các công cụ và model được cài riêng trong **Tài nguyên**.
 
 Piper dùng bộ chạy riêng cho Windows x64. App ưu tiên bản đi kèm, tự khôi phục từ ZIP
 đã lưu hoặc tải bản dự phòng từ Hugging Face khi thiếu. Bạn cũng có thể chọn
@@ -68,8 +69,8 @@ kiểm tra SHA-256 và lưu để dùng offline. Kho đang **private**: trên m�
 đã lưu. Giọng và bộ nhận dạng đã tải không cần đăng nhập hay kết nối mạng ở các lần dùng sau.
 Xem [cơ chế tải model, đường dẫn và cài máy mới](docs/model-downloads.md).
 
-Lần đầu mở, vào trang **Tài nguyên** để tải FFmpeg, bộ Paraformer (cho tiếng Trung)
-và libmpv (player).
+Lần đầu mở, vào **Tài nguyên** để tải FFmpeg + FFprobe cho video và xuất MP3.
+Cài thêm Paraformer nếu cần nhận dạng tiếng Trung. libmpv là tuỳ chọn cho trình phát.
 Bản chạy từ mã nguồn dùng thư mục `data/` ngay trong thư mục dự án, kể cả khi mở từ terminal ở vị trí khác:
 
 ```

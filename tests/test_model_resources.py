@@ -5,7 +5,7 @@ import time
 
 from PyQt6 import QtCore, QtWidgets
 
-from reviewtrans.core import model_cache
+from reviewtrans.core import model_cache, piper
 from reviewtrans.core.config import SettingsStore
 from reviewtrans.core.proc import StopRequested
 from reviewtrans.ui.pages.resources import ResourcesPage
@@ -62,6 +62,8 @@ def test_voice_download_can_be_cancelled_without_blocking_ui(qapp, home, monkeyp
         assert stop.wait(3)
         raise StopRequested()
 
+    # Test cancelling the voice download without installing the runtime on a fresh clone.
+    monkeypatch.setattr(piper.worker, "runtime_present", lambda: True)
     monkeypatch.setattr(model_cache.cache, "ensure", ensure)
     page = ResourcesPage(AppState(SettingsStore()))
     try:

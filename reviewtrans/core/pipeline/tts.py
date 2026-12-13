@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import nullcontext
 from math import isfinite
 from pathlib import Path
 from uuid import uuid4
@@ -172,7 +173,8 @@ def run_tts(
         raise ProviderError(f"câu #{seg.id}: {last}")
 
     concurrency = max(1, int(profile.option("concurrency", ctx.settings.tts_concurrency)))
-    with ThreadPoolExecutor(max_workers=concurrency) as executor:
+    priority = piper.video_priority() if profile.kind == "piper_local" else nullcontext()
+    with priority, ThreadPoolExecutor(max_workers=concurrency) as executor:
         futures = {executor.submit(work, *job): job[0] for job in jobs}
         try:
             for future in as_completed(futures):

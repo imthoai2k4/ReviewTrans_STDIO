@@ -23,9 +23,13 @@ def receive(messages):
     os._exit(0)
 
 
-def synthesize(voice, text, speed):
+def synthesize(voice, text, speed, noise_scale=None, noise_w_scale=None):
     output = io.BytesIO()
-    config = SynthesisConfig(length_scale=1 / max(0.25, min(4, speed)))
+    config = SynthesisConfig(
+        length_scale=1 / max(0.25, min(4, speed)),
+        noise_scale=noise_scale,
+        noise_w_scale=noise_w_scale,
+    )
     with wave.open(output, "wb") as wav:
         for i, chunk in enumerate(voice.synthesize(text, config)):
             if i == 0:
@@ -57,7 +61,8 @@ def main():
                 current = key
             reply = {"ok": True}
             if request["command"] == "synthesize":
-                reply["wav"] = synthesize(voice, request["text"], request["speed"])
+                reply["wav"] = synthesize(voice, request["text"], request["speed"],
+                                          request.get("noise_scale"), request.get("noise_w_scale"))
         except Exception as exc:
             reply = {"ok": False, "error": str(exc)}
         print(json.dumps(reply), flush=True)

@@ -27,6 +27,10 @@ khởi tạo từ bản ReviewTrans hiện có cùng các thay đổi cục bộ
 - **Layer**: ảnh (logo), chữ, vùng che (làm mờ / pixel hoá / tô màu) để che chữ cứng của video gốc.
   Kéo thả trên khung phát và trên timeline.
 - **Hàng đợi**: chạy hàng loạt Nhận dạng → Dịch → Cập nhật ngữ cảnh → Lồng tiếng → Trộn âm → Xuất video.
+- **TTS** trên thanh bên cho phép dùng Piper ngay cả khi chưa mở project. Nhập văn bản
+  hoặc kéo tệp TXT vào trang, chọn giọng, tốc độ và khoảng nghỉ. **Nghe thử** đọc phần bôi đen
+  hoặc hai câu đầu. Chọn **Tạo giọng nói** rồi **Lưu âm thanh** để xuất WAV hoặc MP3 (cần FFmpeg).
+  Các câu đã tạo được dùng lại trong phiên. Hãy lưu bản đọc trước khi thoát.
 - **ASR tiếng Trung**: Paraformer-zh + FSMN-VAD + CT-Punc + CAM++, chia SRT theo timestamp từ, khoảng nghỉ và bằng chứng đổi giọng.
   App chỉ dùng Paraformer cho tiếng Trung/Anh; ngôn ngữ khác có thể nhập SRT.
   Xem [cài đặt và giới hạn](docs/asr-paraformer.md).

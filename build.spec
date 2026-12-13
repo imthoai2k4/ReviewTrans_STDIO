@@ -11,6 +11,7 @@ version_file = os.environ.get("REVIEWTRANS_VERSION_FILE") or None
 
 datas = [(str(app_dir / "icon.ico"), "."), (str(app_dir / "icon.png"), ".")]
 datas += [(str(app_dir / "scripts" / "funasr_worker.py"), "scripts"),
+          (str(app_dir / "piper_local" / "worker.py"), "piper_local"),
           (str(app_dir / "reviewtrans" / "model_assets.json"), "reviewtrans"),
           (str(app_dir / "requirements-asr.txt"), ".")]
 if tools_dir.is_dir():

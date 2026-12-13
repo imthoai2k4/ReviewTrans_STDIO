@@ -16,6 +16,7 @@ from .pages.providers import ProvidersPage
 from .pages.queue import QueuePage
 from .pages.resources import ResourcesPage
 from .pages.settings import SettingsPage
+from .pages.speech import SpeechPage
 from .pages.tools import ToolsPage
 from .state import AppState
 from .theme import TEXT_DIM
@@ -28,6 +29,7 @@ NAV = [
     ("providers", "API", "providers"),
     ("resources", "Tài nguyên", "resources"),
     ("tools", "Công cụ", "tools"),
+    ("speech", "TTS", "mic"),
     ("settings", "Cài đặt", "settings"),
 ]
 
@@ -58,6 +60,7 @@ class MainWindow(QtWidgets.QMainWindow):
             "providers": ProvidersPage(state),
             "resources": ResourcesPage(state),
             "tools": ToolsPage(state),
+            "speech": SpeechPage(state),
             "settings": SettingsPage(state),
         }
         self.buttons: dict[str, QtWidgets.QToolButton] = {}
@@ -158,8 +161,9 @@ class MainWindow(QtWidgets.QMainWindow):
             self.restoreGeometry(QtCore.QByteArray.fromBase64(geometry.encode("ascii")))
 
     def closeEvent(self, event) -> None:  # noqa: N802
-        if self.state.jobs.is_busy():
-            if not confirm(self, "Đang xử lý", "Hàng đợi đang chạy. Dừng và thoát?"):
+        speech: SpeechPage = self.pages["speech"]  # type: ignore[assignment]
+        if self.state.jobs.is_busy() or speech.thread:
+            if not confirm(self, "Đang xử lý", "Có tác vụ đang chạy. Dừng và thoát?"):
                 event.ignore()
                 return
         self.state.flushRequested.emit()
@@ -167,6 +171,7 @@ class MainWindow(QtWidgets.QMainWindow):
         editor.shutdown()
         tools: ToolsPage = self.pages["tools"]  # type: ignore[assignment]
         tools.shutdown()
+        speech.shutdown()
         self.pages["resources"].shutdown()
         self.state.jobs.shutdown()
         self.state.settings.window_state["geometry"] = bytes(self.saveGeometry().toBase64()).decode("ascii")

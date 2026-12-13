@@ -8,10 +8,11 @@ import queue
 import subprocess
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import piper_runtime
-from .paths import exe_dir
+from .paths import exe_dir, resource_path
 from .model_cache import cache
 from .proc import StopRequested, subprocess_kwargs
 from .providers import ProviderError
@@ -41,8 +42,10 @@ class _Session:
         python = root / "runtime" / "python.exe"
         if not python.is_file():
             raise ProviderError(runtime_hint())
+        # A restored Python runtime may contain an older copy of the request handler.
+        script = resource_path("piper_local/worker.py")
         self.process = subprocess.Popen(
-            [str(python), "-I", "-B", "-X", "utf8", "-u", str(root / "worker.py")],
+            [str(python), "-I", "-B", "-X", "utf8", "-u", str(script)],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             encoding="utf-8", errors="replace", **subprocess_kwargs(),
         )
@@ -149,9 +152,14 @@ class PiperWorker:
         # Kiểm tra bộ cài (self-check) phải phát hiện runtime thiếu mà không tải mạng.
         self._request({"command": "ping"}, stop, progress, restore=restore)
 
-    def synthesize(self, text, voice, speed, target, stop=None):
-        reply = self._request({"command": "synthesize", "voice": voice_id(voice),
-                               "speed": speed, "text": text}, stop)
+    def synthesize(self, text, voice, speed, target, stop=None, *, progress=lambda *_: None,
+                   noise_scale=None, noise_w_scale=None):
+        request = {"command": "synthesize", "voice": voice_id(voice), "speed": speed, "text": text}
+        if noise_scale is not None:
+            request["noise_scale"] = noise_scale
+        if noise_w_scale is not None:
+            request["noise_w_scale"] = noise_w_scale
+        reply = self._request(request, stop, progress)
         target.write_bytes(base64.b64decode(reply["wav"], validate=True))
         return target
 
@@ -176,3 +184,31 @@ class _DownloadStop:
 
 worker = PiperWorker()
 atexit.register(worker.shutdown)
+
+# A video can have several requests in flight and short gaps between them.
+# Let it keep the resident voice until its entire batch has finished.
+_video_lock = threading.Condition()
+_video_batches = 0
+
+
+@contextmanager
+def video_priority():
+    global _video_batches
+    with _video_lock:
+        _video_batches += 1
+    try:
+        yield
+    finally:
+        with _video_lock:
+            _video_batches -= 1
+            _video_lock.notify_all()
+
+
+def wait_for_video(stop, waiting):
+    with _video_lock:
+        if _video_batches:
+            waiting()
+        while _video_batches:
+            if stop.is_set():
+                raise StopRequested()
+            _video_lock.wait(0.1)

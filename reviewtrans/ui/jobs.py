@@ -123,6 +123,17 @@ class _JobThread(QtCore.QThread):
         self.stop_event = threading.Event()
         self.pause_requested = False
 
+    def _choose(self, kind: str, message: str) -> str:
+        request = Choice(kind, message)
+        self.queue.choiceRequested.emit(request)
+        while not request.finished.wait(0.1):
+            if self.stop_event.is_set():
+                request.finished.set()
+                raise StopRequested()
+        if self.stop_event.is_set() or not request.answer:
+            raise StopRequested()
+        return request.answer
+
     def run(self) -> None:
         job = self.job
         queue = self.queue
@@ -140,6 +151,7 @@ class _JobThread(QtCore.QThread):
                 video_changed=lambda vid: queue.videoChanged.emit(job.project_root, vid),
                 context_changed=lambda: queue.contextChanged.emit(job.project_root),
                 stop_event=self.stop_event,
+                choose=self._choose if queue.receivers(queue.choiceRequested) else None,
             )
             if job.batch_settings and job.batch_settings.enabled and job.batch_settings.render is not None:
                 ctx.settings.render = clone(job.batch_settings.render)
@@ -195,7 +207,16 @@ class _JobThread(QtCore.QThread):
             queue._finish(job, ERROR, str(exc) or type(exc).__name__)
 
 
+@dataclass
+class Choice:
+    kind: str
+    message: str
+    answer: str = ""
+    finished: threading.Event = field(default_factory=threading.Event)
+
+
 class JobQueue(QtCore.QObject):
+    choiceRequested = QtCore.pyqtSignal(object)
     jobAdded = QtCore.pyqtSignal(object)
     jobsRemoved = QtCore.pyqtSignal(object)  # job IDs
     jobChanged = QtCore.pyqtSignal(object)

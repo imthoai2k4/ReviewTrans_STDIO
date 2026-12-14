@@ -9,7 +9,7 @@ from ..core import hardware
 from ..core.paths import find_tool
 from ..core.store import ProjectStore
 from .icons import icon
-from .jobs import RUNNING, run_background
+from .jobs import RUNNING, Choice, run_background
 from .pages.editor import EditorPage
 from .pages.projects import ProjectsPage
 from .pages.providers import ProvidersPage
@@ -20,7 +20,7 @@ from .pages.speech import SpeechPage
 from .pages.tools import ToolsPage
 from .state import AppState
 from .theme import TEXT_DIM
-from .widgets.common import confirm
+from .widgets.common import confirm, processing_choice
 
 NAV = [
     ("projects", "Project", "projects"),
@@ -105,11 +105,20 @@ class MainWindow(QtWidgets.QMainWindow):
         state.projectOpened.connect(self._update_project_label)
         state.projectChanged.connect(self._update_project_label)
         state.jobs.jobChanged.connect(self._on_job)
+        state.jobs.choiceRequested.connect(self._choose)
         state.jobs.busyChanged.connect(self._on_busy)
 
         self._restore_geometry()
         self.navigate("projects")
         QtCore.QTimer.singleShot(0, self._startup)
+
+    def _choose(self, request: Choice) -> None:
+        if request.finished.is_set():
+            return
+        try:
+            request.answer = processing_choice(self, request.kind, request.message)
+        finally:
+            request.finished.set()
 
     def navigate(self, key: str) -> None:
         page = self.pages.get(key)
@@ -144,8 +153,8 @@ class MainWindow(QtWidgets.QMainWindow):
                 self.state.open_project(last)
                 if self.state.project and self.state.project.videos:
                     self.navigate("editor")
-            except Exception:  # noqa: BLE001
-                pass
+            except OSError as exc:
+                self.state.report_error(exc)
         self._update_project_label()
         if not find_tool("ffmpeg") or not find_tool("ffprobe"):
             if confirm(self, "Thiếu FFmpeg", "Chưa có FFmpeg — cần để xử lý video. Mở trang Tài nguyên để tải ngay?"):
@@ -166,7 +175,9 @@ class MainWindow(QtWidgets.QMainWindow):
             if not confirm(self, "Đang xử lý", "Có tác vụ đang chạy. Dừng và thoát?"):
                 event.ignore()
                 return
-        self.state.flushRequested.emit()
+        if not self.state.flush():
+            event.ignore()
+            return
         editor: EditorPage = self.pages["editor"]  # type: ignore[assignment]
         editor.shutdown()
         tools: ToolsPage = self.pages["tools"]  # type: ignore[assignment]

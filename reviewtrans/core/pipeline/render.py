@@ -15,9 +15,10 @@ from ..hardware import EncoderConfig, detect, load_cached, probe_encoder, resolv
 from ..paths import fonts_dir
 from ..models import LAYER_BLUR, LAYER_IMAGE, LAYER_TEXT, Layer, Segment, VideoDoc, clone
 from ..proc import parse_progress_time, require_tool, run
-from ..store import slugify
 from . import RunContext
 from .mix import filter_script_args, original_volume_filter, plan_clips, run_mix
+from .output import destinations, output_path as output_path, publish
+from .tts import voices_for_mix
 
 
 @dataclass
@@ -256,10 +257,10 @@ def build_render_plan(
     command += filter_script_args(work_dir, "render_graph.txt", graph)
     command += ["-map", "[vout]"]
     if audio_index is not None:
-        command += ["-map", f"{audio_index}:a", *audio_args(render)]
+        command += ["-map", f"{audio_index}:a", "-af", f"apad=whole_dur={duration:.6f}", *audio_args(render)]
     elif doc.has_audio and doc.tracks.original_audio and doc.audio.original_mode != "mute":
         command += [
-            "-map", "0:a:0?", "-af", original_volume_filter(doc.audio, []),
+            "-map", "0:a:0?", "-af", original_volume_filter(doc.audio, []) + f",apad=whole_dur={duration:.6f}",
             *audio_args(render),
         ]
     else:
@@ -272,12 +273,6 @@ def build_render_plan(
     command += ["-c:v", encoder.codec, *video_args(render, encoder.codec, bitrate_override or rate.kbps), *encoder.args]
     command += ["-shortest", *mux_args(output), str(output)]
     return RenderPlan(command=command, cwd=work_dir, duration=duration, output=output, graph=graph, inputs=inputs, rate=rate)
-
-
-def output_path(ctx: RunContext, doc: VideoDoc, suffix: str = "") -> Path:
-    folder = ctx.store.output_dir(ctx.project)
-    extension = "mkv" if ctx.settings.render.container == "mkv" else "mp4"
-    return folder / f"{slugify(doc.name)}{suffix}.{extension}"
 
 
 def choose_encoder(ctx: RunContext, exclude: set[str] | None = None) -> tuple[EncoderConfig, bool]:
@@ -318,8 +313,11 @@ def run_render(
     length: float | None = None,
     output: Path | None = None,
 ) -> Path:
-    if output is None:
-        output = output_path(ctx, doc, "_thu" if length is not None else "")
+    targets = destinations(ctx, doc, output, length is not None)
+    checked = voices_for_mix(ctx, doc, segments)
+    if checked is not segments:
+        segments, mix_audio = checked, None
+    output = next(iter(targets))
     output.parent.mkdir(parents=True, exist_ok=True)
     cache = ctx.store.cache_dir(doc.id)
     started = time.monotonic()
@@ -351,9 +349,7 @@ def run_render(
             srt.write_text(
                 render_srt((s.start, s.end, s.display_text()) for s in segments if s.display_text()), encoding="utf-8",
             )
-        staged.replace(output)
-        if length is None:
-            srt.replace(output.with_suffix(".srt"))
+        publish(Path(staging), targets)
     ctx.log(f"Thời gian xuất: {time.monotonic() - started:.1f}s")
     ctx.progress(100, "Đã xuất video")
     ctx.log(f"Đã xuất: {output}")

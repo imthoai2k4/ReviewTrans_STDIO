@@ -377,6 +377,7 @@ class QueuePage(QtWidgets.QWidget):
 
         steps, only_missing = dialog.steps(), dialog.only_missing.isChecked()
         batch_settings = project.batch_settings if project.batch_settings and project.batch_settings.enabled else None
+        pending = []
         for video_id in dialog.video_ids():
             if self.state.is_video_locked(video_id):
                 continue
@@ -384,11 +385,10 @@ class QueuePage(QtWidgets.QWidget):
             if job is not None:
                 self._retry_failed(job)
             else:
-                video_steps = steps
-                if only_missing and "asr" in steps and store.load_segments(video_id):
-                    video_steps = [step for step in steps if step != "asr"]
-                if video_steps:
-                    self.state.enqueue([video_id], video_steps, only_missing=only_missing, batch_settings=batch_settings)
+                pending.append(video_id)
+        if pending:
+            self.state.enqueue(pending, steps, only_missing=only_missing, batch_settings=batch_settings,
+                               skip_existing_asr=only_missing)
 
     def _update_recovery_actions(self) -> None:
         for job in self.queue.jobs:
@@ -420,8 +420,11 @@ class QueuePage(QtWidgets.QWidget):
 
     def _retry_failed(self, job: Job, profile_id: str = "") -> None:
         if self.state.store and str(self.state.store.root) == job.project_root:
-            self.state.flushRequested.emit()
+            if not self.state.flush():
+                return
             self.state.save_project()
+            if self.state.save_failed:
+                return
         self.queue.retry_failed(job, profile_id)
 
     def _change_api_and_retry(self, job: Job) -> None:

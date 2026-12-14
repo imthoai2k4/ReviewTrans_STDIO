@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from concurrent.futures import Future
+from dataclasses import replace
 from pathlib import Path
 
 from PyQt6 import QtCore, QtGui, QtMultimedia, QtWidgets
@@ -9,7 +10,6 @@ from ...core.config import ASR_ENGINES, builtin_presets
 from ...core.langs import SOURCE_LANGUAGES, display_name
 from ...core.models import (
     STAGE_LABELS,
-    STATE_DONE,
     STATE_NONE,
     Segment,
     SubtitleStyle,
@@ -17,12 +17,14 @@ from ...core.models import (
     clone,
 )
 from ...core.pipeline import RunContext
+from ...core.pipeline.asr import audio_cache_path, extract_audio
 from ...core.pipeline.mix import plan_clips, run_mix
 from ...core.pipeline.render import run_render
 from ...core.pipeline.translate import translate_segments
-from ...core.pipeline.tts import resolve_voice, run_tts, segment_key, tts_path, tts_resolved
+from ...core.pipeline.tts import resolve_voice, run_tts, segment_key, tts_path, tts_resolved, voices_for_mix
 from ...core.resolve import resolve
 from ...core.providers.tts import create_tts
+from ...core.proc import StopRequested, probe
 from ...core.srt import format_clock, render_srt
 from ..icons import icon
 from ..jobs import run_background
@@ -40,6 +42,7 @@ from ..widgets.common import (
     hint,
     info,
     open_path,
+    processing_choice,
     push_button,
     scroll_wrap,
     tool_button,
@@ -378,7 +381,6 @@ class VideoSettingsPanel(QtWidgets.QWidget):
             return
         d = self.doc
         d.name = self.name.text().strip() or d.name
-        d.source_path = self.source.value() or d.source_path
         d.source_mode = self.mode.value()
         self.srt.setEnabled(d.source_mode == "srt")
         d.srt_path = self.srt.value()
@@ -400,6 +402,7 @@ class EditorPage(QtWidgets.QWidget):
         self._pending_reload = False
         self._selected_segment = -1
         self._voices: list[tuple[str, str]] = []
+        self._shutting_down = False
 
         self.save_timer = QtCore.QTimer(self, singleShot=True, interval=800, timeout=self.save_now)
         self.status_timer = QtCore.QTimer(self, singleShot=True, interval=400, timeout=self._refresh_tts_status)
@@ -749,8 +752,7 @@ class EditorPage(QtWidgets.QWidget):
     # ================================================================ project / video
 
     def _on_project_opened(self) -> None:
-        self.save_now()
-        self.close_video()
+        self.close_video(save=False)
         self._refresh_video_combo()
         self._refresh_presets()
         self._refresh_choices()
@@ -842,6 +844,9 @@ class EditorPage(QtWidgets.QWidget):
         if not store:
             return
         self.save_now()
+        if self.dirty:
+            self._refresh_video_combo()
+            return
         try:
             doc = store.load_video(video_id)
             segments = store.load_segments(video_id)
@@ -898,14 +903,14 @@ class EditorPage(QtWidgets.QWidget):
         store, doc = self.state.store, self.doc
         if not store or not doc:
             return
-        audio = store.cache_dir(doc.id) / "audio16k.wav"
+        audio = audio_cache_path(store.cache_dir(doc.id), doc)
         if not audio.exists():
             self.timeline.set_peaks([], 20)
             return
         video_id = doc.id
         task = run_background(
             lambda _p, _s: load_peaks(audio, 20)[0],
-            on_done=lambda peaks: self._is_current_video(store.root, video_id) and self.timeline.set_peaks(peaks, 20),
+            on_done=lambda peaks: self.doc is doc and self.timeline.set_peaks(peaks, 20),
         )
         self.state.track_video_task(store, video_id, task)
 
@@ -937,8 +942,12 @@ class EditorPage(QtWidgets.QWidget):
         if not project or not any(ref.id == self.doc.id for ref in project.videos):
             self.dirty = False
             return
-        store.save_video(self.doc)
-        store.save_segments(self.doc.id, self.segments)
+        try:
+            store.save_segments(self.doc.id, self.segments)
+            store.save_video(self.doc)
+        except OSError as exc:
+            self.state.report_error(exc)
+            return
         if project:
             for ref in project.videos:
                 if ref.id == self.doc.id and (ref.name != self.doc.name or ref.source_path != self.doc.source_path):
@@ -1134,7 +1143,10 @@ class EditorPage(QtWidgets.QWidget):
 
     def _on_segment_edited(self, seg: Segment, field: str) -> None:
         if field in ("text", "voice", "speaker"):
+            if seg.tts_file and not seg.tts_key:
+                seg.tts_key = "stale"
             self.mark_dirty("tts")
+            self.schedule_remix()
         elif field in ("start", "end"):
             self.mark_dirty("mix")
             self.schedule_remix()
@@ -1183,6 +1195,9 @@ class EditorPage(QtWidgets.QWidget):
         if self.read_only:
             return
         self.segment_panel.flush()
+        if len(targets) > 1 and action in {"copy_source", "clear_text", "merge", "tts"}:
+            if not self.state.backup_project():
+                return
         if action == "translate":
             self._translate_selected(targets)
         elif action == "tts":
@@ -1199,6 +1214,8 @@ class EditorPage(QtWidgets.QWidget):
         elif action == "clear_text":
             for seg in targets:
                 seg.text = ""
+                if seg.tts_file:
+                    seg.tts_key = "stale"
             self._after_bulk_edit("tts")
         elif action == "insert":
             self._insert_after(targets[-1])
@@ -1208,6 +1225,8 @@ class EditorPage(QtWidgets.QWidget):
             self._merge(targets)
         elif action == "delete":
             if len(targets) > 3 and not confirm(self, "Xoá câu", f"Xoá {len(targets)} câu đã chọn?"):
+                return
+            if len(targets) > 1 and not self.state.backup_project():
                 return
             self.segments = [s for s in self.segments if s.id not in ids]
             self._renumber()
@@ -1282,7 +1301,19 @@ class EditorPage(QtWidgets.QWidget):
     def _ctx(self) -> RunContext:
         return RunContext(store=self.state.store, project=self.state.project, settings=self.state.settings_store.snapshot())
 
+    def _unchanged_targets(self, pending, doc):
+        # Giữ tham chiếu đến đúng đối tượng trong phiên sửa. Số thứ tự có thể đổi.
+        self.segment_panel.flush()
+        current = {id(seg) for seg in self.segments}
+        if self.read_only or self.doc.source_path != doc.source_path:
+            return []
+        return [(original, before.id) for original, before in pending
+                if id(original) in current and replace(original, id=before.id) == before]
+
     def _translate_selected(self, targets: list[Segment]) -> None:
+        if len(targets) > 1 and not self.state.backup_project():
+            return
+        pending = [(s, clone(s)) for s in targets]
         doc = clone(self.doc)
         copies = clone(self.segments)
         ids = {s.id for s in targets}
@@ -1298,11 +1329,15 @@ class EditorPage(QtWidgets.QWidget):
         def done(result: dict) -> None:
             if not self._is_current_video(ctx.store.root, doc.id):
                 return
-            for seg in self.segments:
-                if seg.id in result:
-                    seg.text = result[seg.id]
-            self._after_bulk_edit("tts")
-            self.window().statusBar().showMessage(f"Đã dịch lại {len(result)} câu", 4000)
+            accepted = self._unchanged_targets(pending, doc)
+            for seg, key in accepted:
+                seg.text = result[key]
+            if accepted:
+                self._after_bulk_edit("tts")
+            message = f"Đã dịch lại {len(accepted)} câu"
+            if len(accepted) < len(pending):
+                message += f" · Bỏ qua {len(pending) - len(accepted)} câu đã thay đổi"
+            self.window().statusBar().showMessage(message, 5000)
 
         self.window().statusBar().showMessage(f"Đang dịch {len(targets)} câu…")
         task = run_background(
@@ -1313,6 +1348,7 @@ class EditorPage(QtWidgets.QWidget):
 
     def _tts_selected(self, targets: list[Segment]) -> None:
         self.save_now()
+        pending = [(s, clone(s)) for s in targets]
         doc = clone(self.doc)
         copies = clone(self.segments)
         ids = {s.id for s in targets}
@@ -1322,20 +1358,27 @@ class EditorPage(QtWidgets.QWidget):
             ctx.progress = progress
             ctx.stop_event = stop
             chosen = [c for c in copies if c.id in ids]
-            _done, failed = run_tts(ctx, doc, copies, chosen, force=True)
+            _done, failed = run_tts(ctx, doc, copies, chosen, force=True, keep_previous=True)
             return {c.id: (c.tts_file, c.tts_duration, c.tts_key, c.tts_error) for c in chosen}, failed
 
         def done(result) -> None:
             if not self._is_current_video(ctx.store.root, doc.id):
                 return
-            data, failed = result
-            for seg in self.segments:
-                if seg.id in data:
-                    seg.tts_file, seg.tts_duration, seg.tts_key, seg.tts_error = data[seg.id]
-            self._after_bulk_edit("mix")
-            message = f"Đã tạo lồng tiếng {len(data) - failed} câu" + (f", {failed} lỗi" if failed else "")
+            data, _ = result
+            accepted = self._unchanged_targets(pending, doc)
+            if (doc.tts_voice, doc.tts_profile, doc.audio.speed) != (
+                    self.doc.tts_voice, self.doc.tts_profile, self.doc.audio.speed):
+                accepted = []
+            for seg, key in accepted:
+                seg.tts_file, seg.tts_duration, seg.tts_key, seg.tts_error = data[key]
+            if accepted:
+                self._after_bulk_edit("mix")
+            failed = sum(bool(seg.tts_error) for seg, _ in accepted)
+            message = f"Đã tạo lồng tiếng {len(accepted) - failed} câu" + (f", {failed} lỗi" if failed else "")
+            if len(accepted) < len(pending):
+                message += f" · Bỏ qua {len(pending) - len(accepted)} câu đã thay đổi"
             self.window().statusBar().showMessage(message + " — bấm “Trộn âm” để nghe trong bản trộn", 6000)
-            if len(targets) == 1 and not failed:
+            if len(targets) == 1 and accepted and not failed:
                 self.segment_action("listen", [targets[0].id])
 
         self.window().statusBar().showMessage(f"Đang tạo lồng tiếng {len(targets)} câu…")
@@ -1384,7 +1427,8 @@ class EditorPage(QtWidgets.QWidget):
             profile = tts_resolved(self._ctx(), self.doc).profile
         except Exception:  # noqa: BLE001
             return
-        language = self.state.project.target_language
+        project = self.state.project
+        language = project.target_language
 
         def work(_progress, _stop):
             provider = create_tts(profile)
@@ -1392,6 +1436,8 @@ class EditorPage(QtWidgets.QWidget):
             return voices or [(provider.voice, provider.voice)]
 
         def done(voices) -> None:
+            if self._shutting_down or self.state.project is not project:
+                return
             self._voices = voices
             self.segment_panel.set_choices(speakers, voices)
 
@@ -1495,13 +1541,62 @@ class EditorPage(QtWidgets.QWidget):
         elif field in ("mode", "srt", "language", "asr_engine"):
             self.mark_dirty("asr")
         elif field == "source":
-            self.mark_dirty("asr")
-            self.backend.load(self.doc.source_path)
+            self._change_source()
         else:
             self.mark_dirty()
         if field == "name":
             self.save_now()
             self._refresh_video_combo()
+
+    def _change_source(self) -> None:
+        doc, store = self.doc, self.state.store
+        path = self.video_panel.source.value()
+        self.video_panel.source.set_value(doc.source_path)
+        if not path or path == doc.source_path or self.read_only:
+            return
+        try:
+            media = probe(path)
+            if not (media.has_video and media.width and media.height and media.duration > 0):
+                raise ValueError("Không đọc được hình ảnh hoặc thời lượng của video mới.")
+        except (OSError, RuntimeError, ValueError) as exc:
+            error(self, str(exc))
+            return
+        choice = "keep"
+        if self.segments:
+            choice = processing_choice(self, "source", f"Video mới: {path}\nGiữ {len(self.segments)} câu hiện tại?")
+        if not choice or self.doc is not doc or self.read_only or not self.state.backup_project():
+            return
+        cache = store.cache_dir(doc.id)
+        self.state.stop_video_tasks(store, [doc.id])
+        try:
+            for name in ("audio16k.wav", "mix.wav"):
+                (cache / name).unlink(missing_ok=True)
+        except OSError as exc:
+            error(self, f"Chưa đổi nguồn. Không thể làm mới âm thanh: {exc}")
+            return
+        doc.source_path = path
+        doc.width, doc.height, doc.fps = media.width, media.height, media.fps
+        doc.duration, doc.has_audio = media.duration, media.has_audio
+        doc.last_output = ""
+        doc.stages.clear()
+        doc.stage_errors.clear()
+        if choice == "clear":
+            self.segments = []
+        self._preview_path = None
+        self.timeline.set_peaks([], 20)
+        self.mark_dirty("asr")
+        self.save_now()
+        self._bind_document(reset_player=True)
+        if media.has_audio:
+            ctx, copy = self._ctx(), clone(doc)
+
+            def waveform(progress, stop):
+                ctx.stop_event = stop
+                return load_peaks(extract_audio(ctx, copy), 20)[0]
+
+            task = run_background(waveform, lambda peaks: self.doc is doc and doc.source_path == path
+                                  and self.timeline.set_peaks(peaks, 20))
+            self.state.track_video_task(store, doc.id, task)
 
     def _export_srt(self) -> None:
         if not self.doc:
@@ -1590,23 +1685,27 @@ class EditorPage(QtWidgets.QWidget):
     def run_steps(self, steps: list[str], only_missing: bool = True, force_context: bool = False) -> None:
         if not self.doc:
             return
-        if "asr" in steps and self.segments and self.doc.stage("asr") == STATE_DONE:
-            if steps == ["asr"]:
-                if not confirm(self, "Nhận dạng lại", "Video đã có câu thoại. Chạy lại sẽ ghi đè toàn bộ câu và bản dịch. Tiếp tục?"):
-                    return
-            else:
-                steps = [s for s in steps if s != "asr"]
-        self.save_now()
-        self.state.enqueue([self.doc.id], steps, only_missing=only_missing, force_context=force_context)
-        self.window().statusBar().showMessage("Đã thêm vào hàng đợi", 3000)
+        force_asr = steps == ["asr"] and bool(self.segments)
+        if force_asr and not confirm(self, "Nhận dạng lại", "Chạy lại sẽ thay thế toàn bộ câu và bản dịch. Tiếp tục?"):
+            return
+        if "asr" in steps and self.segments and not force_asr:
+            steps = [s for s in steps if s != "asr"]
+        if self.state.enqueue([self.doc.id], steps, only_missing=only_missing,
+                              force_context=force_context, force_asr=force_asr):
+            self.window().statusBar().showMessage("Đã thêm vào hàng đợi", 3000)
 
     def export_preview(self) -> None:
         if not self.doc:
             return
         self.save_now()
         doc = clone(self.doc)
-        segments = clone(self.segments)
         ctx = self._ctx()
+        ctx.choose = lambda kind, message: processing_choice(self, kind, message)
+        try:
+            segments = voices_for_mix(ctx, doc, clone(self.segments))
+        except StopRequested:
+            return
+        ctx.choose = None
         start = max(0.0, self.backend.position())
         mix = self.state.store.cache_dir(doc.id) / "preview" / "export_mix.wav"
 
@@ -1651,7 +1750,8 @@ class EditorPage(QtWidgets.QWidget):
         others = [v for v in project.videos if v.id != self.doc.id]
         if not others or not confirm(self, "Áp cho mọi video", f"Ghi đè style, layer, âm thanh của {len(others)} video khác?"):
             return
-        self.save_now()
+        if not self.state.backup_project():
+            return
         skipped = 0
         for ref in others:
             if self.state.is_video_locked(ref.id):
@@ -1707,6 +1807,7 @@ class EditorPage(QtWidgets.QWidget):
         self._applying_layout = False
 
     def shutdown(self) -> None:
+        self._shutting_down = True
         if self._layout_restored:
             self.state.settings.window_state["editor_upper"] = self.upper_splitter.sizes()
             self.state.settings.window_state["editor_body"] = self.body.sizes()

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import threading
+from dataclasses import replace
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import nullcontext
 from math import isfinite
@@ -70,6 +71,50 @@ def needs_tts(ctx: RunContext, doc: VideoDoc, seg: Segment, key: str) -> bool:
     return bool(seg.text.strip()) and (seg.tts_key != key or tts_path(ctx, doc, seg) is None)
 
 
+def stale_voices(ctx: RunContext, doc: VideoDoc, segments: list[Segment]) -> list[Segment]:
+    if not doc.tracks.dub:
+        return []
+    cached = [s for s in segments if s.tts_file and not s.tts_error and s.tts_key]
+    if not cached:
+        return []
+    try:
+        resolved = tts_resolved(ctx, doc)
+        provider = create_tts(resolved.profile)
+    except ProviderError:
+        return cached
+    context = ctx.store.load_context()
+    folder = ctx.store.tts_dir(doc.id)
+    stale = []
+    for seg in cached:
+        voice = resolve_voice(seg, context, provider, resolved.value)
+        if (not seg.text.strip() or not (folder / seg.tts_file).is_file()
+                or seg.tts_key != segment_key(seg, resolved.profile, voice, doc.audio.speed)):
+            stale.append(seg)
+    return stale
+
+
+def voices_for_mix(ctx: RunContext, doc: VideoDoc, segments: list[Segment], *, save=None) -> list[Segment]:
+    stale = stale_voices(ctx, doc, segments)
+    if not stale:
+        return segments
+    numbers = ", ".join(str(s.id) for s in stale[:20]) + ("…" if len(stale) > 20 else "")
+    message = f"{doc.name} có {len(stale)} câu thiếu tệp hoặc giọng cũ: {numbers}. Câu đã xóa bản dịch sẽ được bỏ giọng."
+    ctx.log(message)
+    targets = [s for s in stale if s.text.strip()]
+    if ctx.choose:
+        choice = ctx.choose("voice" if targets and save else "skip", message)
+        if not choice:
+            raise StopRequested()
+        if choice == "regenerate" and targets and save:
+            _, failed = run_tts(ctx, doc, segments, targets, force=True, save=save)
+            if failed:
+                raise ProviderError(f"Không tạo lại được giọng cho {failed} câu.")
+            stale = [s for s in stale if not s.text.strip()]
+    # Giữ nguyên dữ liệu để sửa tiếp, chỉ loại âm cũ khỏi bản trộn.
+    omitted = {id(s) for s in stale}
+    return [replace(s, tts_file="", tts_duration=0) if id(s) in omitted else s for s in segments]
+
+
 def _convert_to_wav(raw: Path, target: Path, ctx: RunContext) -> None:
     ffmpeg = require_tool("ffmpeg")
     code = run(
@@ -97,6 +142,7 @@ def run_tts(
     force: bool = False,
     save=None,
     completed_ids: set[int] | None = None,
+    *, keep_previous: bool = False,
 ) -> tuple[int, int]:
     """Tạo TTS cho các câu cần. Trả về (thành công, lỗi)."""
     resolved = tts_resolved(ctx, doc)
@@ -194,7 +240,7 @@ def run_tts(
                     old = seg.tts_file
                     seg.tts_file, seg.tts_duration, seg.tts_key = name, duration, key
                     seg.tts_error = ""
-                    if old and old != name:
+                    if old and old != name and not keep_previous:
                         _remove_cached_file(tts_dir / old, ctx)
                     done += 1
                     if completed_ids is not None:

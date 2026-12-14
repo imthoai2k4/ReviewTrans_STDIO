@@ -5,9 +5,10 @@ from pathlib import Path
 
 from PyQt6 import QtCore
 
+from ..core.backups import backup
 from ..core.config import SettingsStore
 from ..core.models import BatchSettings, Project, ProjectContext, clone
-from ..core.store import ProjectStore
+from ..core.store import ProjectDataError, ProjectStore
 from .jobs import FunctionThread, Job, JobQueue
 
 
@@ -23,12 +24,16 @@ class AppState(QtCore.QObject):
     navigateRequested = QtCore.pyqtSignal(str)
     flushRequested = QtCore.pyqtSignal()  # yêu cầu editor lưu ngay trước khi chạy job
     videosAboutToBeRemoved = QtCore.pyqtSignal(object)  # đóng Editor trước khi xoá dữ liệu
+    storageError = QtCore.pyqtSignal(str)
 
     def __init__(self, settings_store: SettingsStore) -> None:
         super().__init__()
         self.settings_store = settings_store
         self.store: ProjectStore | None = None
         self.project: Project | None = None
+        self.save_failed = False
+        self._last_error = ""
+        self.deleting: set[Path] = set()
         self.jobs = JobQueue(settings_store, self)
         self._video_tasks: dict[tuple[str, str], set[FunctionThread]] = {}
         self._video_releases: dict[tuple[Path, str], Future] = {}
@@ -45,10 +50,27 @@ class AppState(QtCore.QObject):
 
     # ------------------------------------------------------------ project
 
-    def open_project(self, path: str | Path) -> None:
+    def report_error(self, exc: Exception) -> None:
+        self.save_failed = True
+        if str(exc) != self._last_error:
+            self._last_error = str(exc)
+            self.storageError.emit(str(exc))
+
+    def flush(self) -> bool:
+        self.save_failed = False
+        self.flushRequested.emit()
+        return not self.save_failed
+
+    def open_project(self, path: str | Path, *, restored: bool = False) -> None:
         store = ProjectStore.open(path)
+        if self.store and not restored and not self.flush():
+            raise ProjectDataError("Chưa lưu được các thay đổi ở project hiện tại.")
+        project = store.load_project()
+        store.load_context()
         self.store = store
-        self.project = store.load_project()
+        self.project = project
+        self.save_failed = False
+        self._last_error = ""
         self.settings.add_recent(str(store.root))
         self.settings_store.save()
         self.projectOpened.emit()
@@ -74,7 +96,11 @@ class AppState(QtCore.QObject):
 
     def save_project(self) -> None:
         if self.store and self.project:
-            self.store.save_project(self.project)
+            try:
+                self.store.save_project(self.project)
+            except OSError as exc:
+                self.report_error(exc)
+                return
             self.projectChanged.emit()
 
     def reload_project(self) -> None:
@@ -83,7 +109,21 @@ class AppState(QtCore.QObject):
             self.projectChanged.emit()
 
     def load_context(self) -> ProjectContext:
-        return self.store.load_context() if self.store else ProjectContext()
+        try:
+            return self.store.load_context() if self.store else ProjectContext()
+        except OSError as exc:
+            self.report_error(exc)
+            return ProjectContext()
+
+    def backup_project(self) -> bool:
+        if not self.store or not self.flush():
+            return False
+        try:
+            backup(self.store)
+        except (OSError, ValueError) as exc:
+            self.report_error(exc)
+            return False
+        return True
 
     def save_context(self, context: ProjectContext) -> None:
         if self.store:
@@ -95,22 +135,39 @@ class AppState(QtCore.QObject):
     def enqueue(
         self, video_ids: list[str], steps: list[str], only_missing: bool = True,
         force_context: bool = False, batch_settings: BatchSettings | None = None,
-        *, force_asr: bool = False,
+        *, force_asr: bool = False, skip_existing_asr: bool = False,
     ) -> list[Job]:
         if not (self.store and self.project):
             return []
-        self.flushRequested.emit()
+        if not self.flush():
+            return []
         self.save_project()
+        if self.save_failed:
+            return []
+        if (force_asr or (not only_missing and {"translate", "tts"} & set(steps))
+                or (batch_settings and batch_settings.enabled) or force_context):
+            if not self.backup_project():
+                return []
         names = {v.id: v.name for v in self.project.videos}
         order = [v.id for v in self.project.videos]
         added = []
         for video_id in sorted(video_ids, key=lambda vid: order.index(vid) if vid in order else 0):
+            video_steps = list(steps)
+            if skip_existing_asr and "asr" in video_steps:
+                try:
+                    if self.store.load_segments(video_id):
+                        video_steps.remove("asr")
+                except OSError as exc:
+                    self.report_error(exc)
+                    continue
+                if not video_steps:
+                    continue
             job = Job(
                 project_root=str(self.store.root),
                 project_name=self.project.name,
                 video_id=video_id,
                 video_name=names.get(video_id, video_id),
-                steps=list(steps),
+                steps=video_steps,
                 only_missing=only_missing,
                 force_asr=force_asr,
                 force_context=force_context,
@@ -121,6 +178,10 @@ class AppState(QtCore.QObject):
 
     def is_video_locked(self, video_id: str) -> bool:
         return bool(self.store) and self.jobs.is_locked(str(self.store.root), video_id)
+
+    def project_busy(self, root: Path) -> bool:
+        return (root in self.deleting or any(Path(path) == root for path, _ in self.jobs.locked_videos())
+                or any(Path(path) == root for path, _ in self._video_tasks))
 
     def track_video_task(self, store: ProjectStore, video_id: str, task: FunctionThread) -> FunctionThread:
         key = (str(store.root), video_id)

@@ -26,19 +26,60 @@ SEGMENTS_FILE = "segments.json"
 _write_lock = threading.RLock()
 
 
+class ProjectDataError(OSError):
+    """Dữ liệu hiện có không thể dùng an toàn."""
+
+
+def _validate(path: Path, data):
+    if path.name == SEGMENTS_FILE:
+        if not isinstance(data, list) or any(not isinstance(s, dict) for s in data):
+            raise ValueError("Danh sách câu không hợp lệ")
+    elif not isinstance(data, dict):
+        raise ValueError("Cần một đối tượng JSON")
+    elif path.name == PROJECT_FILE:
+        videos = data.get("videos", [])
+        if not isinstance(videos, list):
+            raise ValueError("Danh sách video không hợp lệ")
+        ids = set()
+        for ref in videos:
+            key = ref.get("id") if isinstance(ref, dict) else None
+            if not isinstance(key, str) or not re.fullmatch(r"[\w-]+", key) or key in ids:
+                raise ValueError("Mã video thiếu, trùng hoặc không hợp lệ")
+            ids.add(key)
+    elif path.name == VIDEO_FILE and data.get("id") != path.parent.name:
+        raise ValueError("Mã video không khớp thư mục")
+    elif path.name == CONTEXT_FILE:
+        for field in ("characters", "glossary", "episodes", "suggestions", "changelog"):
+            values = data.get(field, [])
+            if not isinstance(values, list) or any(not isinstance(item, dict) for item in values):
+                raise ValueError(f"Trường {field} không hợp lệ")
+    return data
+
+
 def _read_json(path: Path, default):
     try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+        return _validate(path, json.loads(path.read_text(encoding="utf-8-sig")))
+    except FileNotFoundError:
         return default
+    except (OSError, ValueError, RecursionError) as exc:
+        raise ProjectDataError(
+            f"Không đọc được {path}. Đã chặn ghi đè. Hãy kiểm tra quyền đọc hoặc "
+            f"chọn Sao lưu / Khôi phục trong trang Project.\n{exc}"
+        ) from exc
+
+
+def _replace_bytes(path: Path, content: bytes) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_bytes(content)
+    tmp.replace(path)
 
 
 def _write_json(path: Path, data) -> None:
     with _write_lock:
-        path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-        tmp.replace(path)
+        _read_json(path, None)  # Cả khi tệp hỏng sau lúc mở, không ghi đè bằng bản trong RAM.
+        _validate(path, data)
+        _replace_bytes(path, json.dumps(data, ensure_ascii=False, indent=2).encode("utf-8"))
 
 
 def slugify(name: str) -> str:
@@ -85,7 +126,10 @@ class ProjectStore:
         return (Path(path) / PROJECT_FILE).is_file()
 
     def load_project(self) -> Project:
-        return from_dict(Project, _read_json(self.root / PROJECT_FILE, {}))
+        data = _read_json(self.root / PROJECT_FILE, None)
+        if data is None:
+            raise FileNotFoundError(self.root / PROJECT_FILE)
+        return from_dict(Project, data)
 
     def save_project(self, project: Project) -> None:
         project.updated_at = now()

@@ -9,6 +9,7 @@ from pathlib import Path
 from ..models import AudioSettings, Segment, VideoDoc
 from ..proc import atempo_chain, require_tool, run_checked
 from . import RunContext
+from .tts import voices_for_mix
 
 BATCH = 24
 
@@ -171,7 +172,7 @@ def run_mix(ctx: RunContext, doc: VideoDoc, segments: list[Segment], target: Pat
         ctx.log(f"Âm lượng video gốc: {audio.original_volume}% — {mode}.")
     else:
         ctx.log("Không dùng âm thanh video gốc trong bản trộn.")
-    clips = plan_clips(doc, segments) if tracks.dub else []
+    clips = plan_clips(doc, voices_for_mix(ctx, doc, segments)) if tracks.dub else []
     for clip, following in zip(clips, clips[1:]):
         overlap = clip.start + clip.length - following.start
         if overlap > 0.05:
@@ -214,7 +215,7 @@ def run_mix(ctx: RunContext, doc: VideoDoc, segments: list[Segment], target: Pat
     else:
         parts.append(
             f"{''.join(labels)}amix=inputs={len(labels)}:duration=longest:dropout_transition=0:normalize=0,"
-            f"atrim=0:{duration:.3f},asetpts=N/SR/TB[out]"
+            f"apad=whole_dur={duration:.6f},atrim=0:{duration:.6f},asetpts=N/SR/TB[out]"
         )
         command += filter_script_args(target.parent, f"{target.stem}_graph.txt", ";".join(parts))
         command += ["-map", "[out]", "-ac", "2", "-ar", "48000", str(target)]

@@ -6,6 +6,7 @@ from pathlib import Path
 
 from PyQt6 import QtCore, QtGui, QtWidgets
 
+from ...core.backups import restore, snapshots
 from ...core.batch_presets import BatchPresets
 from ...core.config import ASR_ENGINES, LLM_KINDS
 from ...core.context_merge import apply_suggestions, merge_context_edits
@@ -93,6 +94,8 @@ class ProjectList(QtWidgets.QWidget):
         row.addWidget(push_button("Tạo mới", self.create, "add", "Primary"))
         row.addWidget(push_button("Mở…", self.open_dialog, "open"))
         layout.addLayout(row)
+        layout.addWidget(push_button("Sao lưu / Khôi phục…", lambda: self._backups()))
+        state.storageError.connect(lambda text: error(self, text, "Lỗi dữ liệu project"))
         self.search = QtWidgets.QLineEdit()
         self.search.setPlaceholderText("Tìm project…")
         self.search.setClearButtonEnabled(True)
@@ -131,7 +134,8 @@ class ProjectList(QtWidgets.QWidget):
         for path in paths:
             try:
                 project = ProjectStore(path).load_project()
-            except Exception:  # noqa: BLE001
+            except OSError:
+                self._entries.append((path, f"⚠ {path.name} · Lỗi dữ liệu", 0, 0))
                 continue
             self._entries.append((path, project.name, len(project.videos), project.updated_at))
         self._apply_filter()
@@ -205,6 +209,52 @@ class ProjectList(QtWidgets.QWidget):
         except (OSError, FileNotFoundError) as exc:
             error(self, str(exc))
 
+    def _backups(self, path=None) -> None:
+        state = self.state
+        store = ProjectStore(path) if path else state.store
+        if store is None:
+            info(self, "Chọn project hoặc nhấp chuột phải vào project cần khôi phục.")
+            return
+        current = state.store and state.store.root == store.root
+        choices = snapshots(store)
+        if not current and not choices:
+            info(self, "Project này chưa có bản sao. Mở project để tạo bản sao mới.")
+            return
+        create = "Tạo bản sao mới"
+        labels = [time.strftime("%d/%m/%Y %H:%M:%S", time.localtime(p.stat().st_mtime))
+                  + f" · {p.name}" for p in choices]
+        action, ok = QtWidgets.QInputDialog.getItem(
+            self, "Sao lưu / Khôi phục",
+            f"{store.root.name} · Giữ tối đa 10 mốc, 128 MiB.\n"
+            "Gồm cấu hình project, ngữ cảnh và câu thoại. Không gồm video, giọng đọc, ảnh hay nhạc.\n"
+            "Chọn mốc để khôi phục toàn bộ project.",
+            ([create] if current else []) + labels, 0, False,
+        )
+        if not ok:
+            return
+        if action == create:
+            if state.backup_project():
+                info(self, "Đã lưu bản sao trong thư mục backups của project.")
+            return
+        if not confirm(self, "Khôi phục project", f"Thay thế dữ liệu của {store.root.name} bằng mốc {action}?\n"
+                       "Nội dung chưa lưu sẽ bị thay thế. Các tệp nguồn không thay đổi."):
+            return
+        if state.project_busy(store.root):
+            error(self, "Hãy chờ tác vụ của project kết thúc hoặc hủy tác vụ trước khi khôi phục.")
+            return
+        if not current and not state.flush():
+            return
+        try:
+            missing = restore(store, choices[labels.index(action)])
+            state.open_project(store.root, restored=True)
+        except (OSError, ValueError) as exc:
+            error(self, str(exc))
+            return
+        message = "Đã khôi phục project."
+        if missing:
+            message += "\nCần tạo lại lồng tiếng cho các câu thiếu tệp:\n" + "\n".join(missing)
+        info(self, message)
+
     def _menu(self, pos) -> None:
         item = self.list.itemAt(pos)
         if not item:
@@ -212,6 +262,7 @@ class ProjectList(QtWidgets.QWidget):
         path = item.data(QtCore.Qt.ItemDataRole.UserRole)
         menu = QtWidgets.QMenu(self)
         menu.addAction("Mở thư mục", lambda: open_path(path))
+        menu.addAction("Sao lưu / Khôi phục…", lambda: self._backups(path))
         menu.addAction("Đổi tên project…", lambda: self._rename(path))
         menu.addSeparator()
         menu.addAction("Bỏ khỏi danh sách gần đây", lambda: self._forget(path))
@@ -679,6 +730,8 @@ class VideosTab(QtWidgets.QWidget):
         if not keys.isdisjoint(self.state.jobs.locked_videos()):
             error(self, "Có video đang chờ, đang chạy hoặc đã dừng trong hàng đợi.")
             return
+        if not self.state.backup_project():
+            return
         try:
             removed = store.remove_videos(project, ids, delete_files=False)
         except (OSError, ValueError) as exc:
@@ -688,6 +741,7 @@ class VideosTab(QtWidgets.QWidget):
         releases = self.state.take_video_releases(store, removed)
         tasks = self.state.stop_video_tasks(store, removed)
         self._deleting = True
+        self.state.deleting.add(store.root)
         self.delete_status.setText(f"Đang xoá dữ liệu {len(removed)} video…")
         self.delete_status.show()
         self._removed_ids = set(removed)
@@ -724,6 +778,7 @@ class VideosTab(QtWidgets.QWidget):
             return failures
 
         def done(failures) -> None:
+            self.state.deleting.discard(store.root)
             self._deleting = False
             self._update_selection_summary()
             if failures:
@@ -733,6 +788,7 @@ class VideosTab(QtWidgets.QWidget):
                 self.delete_status.setText(f"Đã xoá {len(removed)} video. File video gốc được giữ nguyên.")
 
         def failed(message) -> None:
+            self.state.deleting.discard(store.root)
             self._deleting = False
             self._update_selection_summary()
             self.delete_status.setText(f"Đã bỏ video khỏi project; chưa dọn xong dữ liệu: {message}")
@@ -1117,7 +1173,8 @@ class ContextTab(QtWidgets.QWidget):
             return
         if not confirm(self, "Xoá nhật ký", "Xoá lịch sử nhật ký cập nhật tự động của project này?"):
             return
-        self.save()
+        if not self.state.backup_project():
+            return
         def clear(context):
             context.changelog = []
             return context
@@ -1235,7 +1292,11 @@ class ContextTab(QtWidgets.QWidget):
             self.save_timer.start()
             return
         edited = self.collect()
-        self.state.store.update_context(lambda latest: merge_context_edits(latest, self._base_context, edited))
+        try:
+            self.state.store.update_context(lambda latest: merge_context_edits(latest, self._base_context, edited))
+        except OSError as exc:
+            self.state.report_error(exc)
+            return
         self.dirty = False
         self.load()
         self.state.contextChanged.emit()
@@ -1271,7 +1332,7 @@ class ContextTab(QtWidgets.QWidget):
 
         def resolve_selected(accept):
             chosen = [suggestions[row] for row in sorted({i.row() for i in table.selectedIndexes()})]
-            if not chosen:
+            if not chosen or not self.state.backup_project():
                 return
             def update(context):
                 indices = [i for i, suggestion in enumerate(context.suggestions) if suggestion in chosen]
@@ -1333,6 +1394,8 @@ class ContextTab(QtWidgets.QWidget):
             return
         if not rows:
             info(self, "File CSV trống.")
+            return
+        if not self.state.backup_project():
             return
         first = [c.strip().lower() for c in rows[0]]
         if first and first[0] in {"gốc", "goc", "source", "term"}:

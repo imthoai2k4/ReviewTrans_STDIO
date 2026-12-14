@@ -253,6 +253,29 @@ def push_button(text: str, callback: Callable | None = None, icon_name: str = ""
     return button
 
 
+def processing_choice(parent, kind: str, message: str) -> str:
+    box = QtWidgets.QMessageBox(parent)
+    box.setTextFormat(QtCore.Qt.TextFormat.PlainText)
+    box.setText(message)
+    roles = QtWidgets.QMessageBox.ButtonRole
+    if kind == "output":
+        box.setWindowTitle("Bản xuất đã tồn tại")
+        options = {"copy": "Lưu bản mới", "replace": "Ghi đè video và SRT"}
+    elif kind == "source":
+        box.setWindowTitle("Thay video nguồn")
+        options = {"keep": "Giữ phụ đề", "clear": "Xóa câu và bản dịch"}
+    else:
+        box.setWindowTitle("Lồng tiếng không còn khớp")
+        options = {"skip": "Bỏ qua giọng cũ"}
+        if kind == "voice":
+            options["regenerate"] = "Tạo lại các câu đã đổi (có thể tính phí)"
+    buttons = {box.addButton(label, roles.ActionRole): value for value, label in options.items()}
+    cancel = box.addButton("Hủy", roles.RejectRole)
+    box.setDefaultButton(cancel)
+    box.exec()
+    return buttons.get(box.clickedButton(), "")
+
+
 def confirm(parent: QtWidgets.QWidget, title: str, text: str) -> bool:
     answer = QtWidgets.QMessageBox.question(
         parent, title, text,

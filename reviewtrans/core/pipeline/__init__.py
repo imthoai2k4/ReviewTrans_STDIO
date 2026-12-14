@@ -24,6 +24,7 @@ class RunContext:
     video_changed: Callable[[str], None] = _noop  # báo UI tải lại video
     context_changed: Callable[[], None] = _noop
     stop_event: threading.Event = field(default_factory=threading.Event)
+    choose: Callable[[str, str], str] | None = None
 
     def check_stop(self) -> None:
         if self.stop_event.is_set():

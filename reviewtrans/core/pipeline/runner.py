@@ -12,7 +12,7 @@ from .asr import ensure_media_info, run_asr
 from .mix import run_mix
 from .render import run_render
 from .translate import run_translate, update_context
-from .tts import run_tts
+from .tts import run_tts, voices_for_mix
 
 PIPELINE_ORDER = ["asr", "translate", "context", "tts", "mix", "render"]
 STEP_LABELS = {**STAGE_LABELS, "context": "Cập nhật ngữ cảnh"}
@@ -44,6 +44,7 @@ class VideoPipeline:
         self.doc: VideoDoc = ctx.store.load_video(video_id)
         self.segments: list[Segment] = ctx.store.load_segments(video_id)
         self.checkpoint = PipelineCheckpoint()
+        self._mixed_segments: list[Segment] | None = None
 
     # ------------------------------------------------------------ persistence
 
@@ -63,6 +64,7 @@ class VideoPipeline:
     ) -> None:
         ctx = self.ctx
         self.force_context = force_context
+        self._mixed_segments = None
         ctx.check_stop()
         steps = ordered_steps(steps)
         if start_at:
@@ -151,9 +153,15 @@ class VideoPipeline:
                 ctx.log(warning)
                 return warning
         elif step == "mix":
-            run_mix(ctx, self.doc, self.segments)
+            self._mixed_segments = voices_for_mix(ctx, self.doc, self.segments, save=self.save_segments)
+            run_mix(ctx, self.doc, self._mixed_segments)
             self.doc.mark_stale_from("render")
         elif step == "render":
             mix = ctx.store.cache_dir(self.video_id) / "mix.wav"
-            output = run_render(ctx, self.doc, self.segments, mix if mix.exists() else None)
+            segments = self._mixed_segments
+            if segments is None:
+                segments = voices_for_mix(ctx, self.doc, self.segments, save=self.save_segments)
+                if segments is not self.segments:
+                    run_mix(ctx, self.doc, segments)
+            output = run_render(ctx, self.doc, segments, mix if mix.exists() else None)
             self.doc.last_output = str(output)

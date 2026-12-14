@@ -420,8 +420,17 @@ Hộp nền mờ, Short/TikTok) được dùng trực tiếp tại đây và tro
 ![Công cụ](images/18-tools.png)
 
 Ghép nhiều video thành một, ví dụ ghép các tập đã xuất. Thêm file (hoặc kéo thả, hoặc *Thêm video đã xuất của project*),
-sắp xếp thứ tự, chọn file đầu ra rồi bấm **Ghép**. Các video cùng định dạng được ghép rất nhanh vì không mã hoá lại.
-Video khác định dạng thì tích **Mã hoá lại**.
+sắp xếp thứ tự, chọn file đầu ra rồi bấm **Ghép**.
+
+- Mặc định, công cụ chọn cấu hình hình ảnh phổ biến nhất. Nếu số tập bằng nhau, công cụ ưu tiên
+  cấu hình xuất hiện trước. Các tập tương thích giữ nguyên hình. Công cụ kiểm tra âm thanh riêng,
+  chỉ chuyển đổi khi cần và thêm khoảng lặng cho tập thiếu tiếng nếu các tập khác có tiếng.
+- Khi cần chuyển sang H.264 hoặc H.265 8-bit 4:2:0, công cụ giữ tỷ lệ hình, phóng vừa khung chuẩn
+  và thêm viền nếu khác tỷ lệ. Bitrate dựa trên từng tập gốc. Nếu tập chuyển đổi lớn hơn bản gốc
+  trên 10%, công cụ thử giảm bitrate một lần nếu có thể. Đây là mục tiêu ước tính.
+- Nhật ký cho biết tập nào được xử lý và dung lượng sau ghép so với tổng các tập gốc.
+  Nếu cần dùng cài đặt xuất riêng cho cả phim hoặc gặp định dạng không hỗ trợ ghép tự động,
+  chọn **Mã hoá lại toàn bộ**. Bật layer cũng tự động mã hoá lại toàn bộ phim.
 
 ## 13. Cài đặt chung
 
@@ -452,7 +461,7 @@ Video khác định dạng thì tích **Mã hoá lại**.
     Khi giữ tỷ lệ, video nằm vừa trong khung đã chọn. Kích thước xuất được làm tròn về số chẵn.
     Chọn **Tối đa 30** để giảm FPS của nguồn trên 30 fps và giữ nguyên các nguồn chậm hơn.
   - Âm thanh hỗ trợ AAC hoặc MP3, mono hoặc stereo, 32/44,1/48 kHz. Tốc độ mã hóa hình được quy đổi theo bộ mã hóa.
-    Trong **Công cụ**, ghép nhanh giữ luồng gốc. Khi mã hóa lại, mục tiêu MB áp dụng cho toàn phim ghép,
+    Trong **Công cụ**, khi mã hoá lại toàn bộ, mục tiêu MB áp dụng cho toàn phim ghép,
     tỷ lệ phần trăm tính trên tổng các tệp nguồn và định dạng theo đuôi tệp đầu ra.
   - CPU mặc định giải mã nguồn, xử lý lớp hình, chèn phụ đề và trộn âm. Tuỳ chọn *Thử dùng GPU để giải mã video nguồn* có thể bật cho nguồn tương thích. Với MP4 ByteVC2 được hỗ trợ, app chuẩn hoá bản tạm sang VVC và giải mã bằng CPU.
 - **Tăng tốc phần cứng**: danh sách GPU, các bộ mã hoá GPU **đã chạy thử thành công** trên máy, bộ mã hoá sẽ dùng

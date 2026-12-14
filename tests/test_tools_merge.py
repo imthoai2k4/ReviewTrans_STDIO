@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import subprocess
 import threading
 from pathlib import Path
 
@@ -8,7 +9,7 @@ import pytest
 from reviewtrans.core.config import RenderSettings, SettingsStore
 from reviewtrans.core.models import Layer
 from reviewtrans.core.paths import find_tool
-from reviewtrans.core.proc import probe, run_checked
+from reviewtrans.core.proc import StopRequested, probe, run_checked
 
 needs_ffmpeg = pytest.mark.skipif(not find_tool("ffmpeg"), reason="cần ffmpeg trong bin/")
 
@@ -50,6 +51,8 @@ def test_merge_videos_fast_copy_and_with_layers(tmp_path, home, qapp):
         threading.Event(),
     )
     info_fast = probe(out_fast)
+    assert len([line for line in logs if line.startswith("$ ")]) == 1
+    assert any("-c copy" in line for line in logs)
     assert info_fast.width == 320 and info_fast.height == 240
     assert abs(info_fast.duration - 3.0) < 0.3
 
@@ -103,6 +106,102 @@ def test_merge_videos_mixed_sizes_and_audio(tmp_path, home):
     assert info.width == 320 and info.height == 240
     assert info.has_audio
     assert abs(info.duration - 2.2) < 0.3
+
+
+def _frames(path: Path) -> list[str]:
+    """Compare decoded pixels independently of MP4 timing and in-band headers."""
+    result = subprocess.run([
+        str(find_tool("ffmpeg")), "-v", "error", "-xerror", "-i", str(path),
+        "-map", "0:v:0", "-fps_mode", "passthrough", "-f", "framemd5", "-",
+    ], check=True, capture_output=True, text=True)
+    assert not result.stderr
+    return [line.split(",")[-1].strip() for line in result.stdout.splitlines() if not line.startswith("#")]
+
+
+def _auto(paths, out, codec="libx264"):
+    from reviewtrans.ui.pages.tools import merge_videos
+    logs = []
+    merge_videos([str(p) for p in paths], str(out), False, logs.append, lambda *_: None, threading.Event(),
+                 render_settings=RenderSettings(video_codec=codec, prefer_gpu=False, preset="veryfast"))
+    return logs
+
+
+@needs_ffmpeg
+def test_auto_merge_majority_size_fps_and_missing_audio(tmp_path, home):
+    small, normal = tmp_path / "tập '1'.mp4", tmp_path / "normal.mp4"
+    _make_clip(small, 160, 120, 1, with_audio=False, fps=30)
+    _make_clip(normal, 320, 240, 1)
+    out = tmp_path / "joined.mp4"
+    logs = _auto([small, normal, normal], out)
+    info = probe(out)
+    assert (info.width, info.height, info.fps, info.has_audio) == (320, 240, 25, True)
+    assert info.duration == pytest.approx(3, abs=0.1)
+    assert any("Giữ nguyên hình 2/3" in line for line in logs)
+    encodes = [line for line in logs if "-c:v libx264" in line]
+    assert encodes and all(str(small) in line and "-maxrate" in line for line in encodes)
+    assert _frames(out)[25:] == _frames(normal) * 2
+
+
+@needs_ffmpeg
+def test_auto_merge_only_repairs_audio_and_time_base(tmp_path, home):
+    a, b = tmp_path / "a.mp4", tmp_path / "b.mp4"
+    _make_clip(a, 320, 240, 1)
+    run_checked([str(find_tool("ffmpeg")), "-v", "error", "-i", str(a),
+                 "-c:v", "copy", "-video_track_timescale", "90000", "-ar", "48000", "-ac", "2", str(b)], "remux")
+    out = tmp_path / "sound.mp4"
+    logs = _auto([a, b, a], out)
+    assert any("-c:v copy -c:a aac" in line for line in logs)
+    assert not any("-c:v lib" in line for line in logs)
+    assert _frames(out) == _frames(a) * 3
+    assert probe(out).duration == pytest.approx(3, abs=0.12)
+
+
+@needs_ffmpeg
+def test_auto_merge_hevc_switches_and_restores_headers(tmp_path, home):
+    from reviewtrans.core.smart_merge import inspect_clip
+    a, b = tmp_path / "a.mp4", tmp_path / "b.mp4"
+    run_checked([str(find_tool("ffmpeg")), "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x240:r=25:d=1",
+                 "-c:v", "libx265", "-x265-params", "pools=2:log-level=error:bframes=0", str(a)], "HEVC")
+    _make_clip(b, 160, 120, 1, with_audio=False)
+    out = tmp_path / "hevc.mp4"
+    logs = _auto([a, b, a], out)
+    assert inspect_clip(out).video == inspect_clip(a).video
+    assert any("-c:v libx265" in line and str(b) in line for line in logs)
+    assert any("hevc_mp4toannexb" in line for line in logs)
+    frames = _frames(out)
+    assert len(frames) == 75
+    assert frames[:25] == frames[-25:] == _frames(a)
+
+
+@needs_ffmpeg
+def test_auto_merge_different_hevc_headers_without_reencoding(tmp_path, home):
+    from reviewtrans.core.smart_merge import inspect_clip
+    a, b = tmp_path / "a.mp4", tmp_path / "b.mp4"
+    for clip, refs in [(a, 1), (b, 4)]:
+        run_checked([str(find_tool("ffmpeg")), "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=256x144:r=25:d=1",
+                     "-c:v", "libx265", "-x265-params", f"pools=2:log-level=error:ref={refs}", str(clip)], "HEVC")
+    assert inspect_clip(a).headers != inspect_clip(b).headers
+    out = tmp_path / "output.mp4"
+    logs = _auto([a, b, a], out)
+    assert not any("-c:v lib" in line for line in logs)
+    assert any("hevc_mp4toannexb" in line for line in logs)
+    assert _frames(out) == _frames(a) + _frames(b) + _frames(a)
+
+
+@needs_ffmpeg
+def test_auto_merge_failure_or_stop_preserves_output(tmp_path, home):
+    from reviewtrans.ui.pages.tools import merge_videos
+    a = tmp_path / "source.mp4"
+    _make_clip(a, 320, 240, 1)
+    out = tmp_path / "existing.mp4"
+    out.write_bytes(b"existing")
+    with pytest.raises(RuntimeError, match="missing.mp4"):
+        _auto([a, tmp_path / "missing.mp4"], out)
+    stop = threading.Event()
+    with pytest.raises(StopRequested):
+        merge_videos([str(a)] * 2, str(out), False, lambda *_: None, lambda *_: stop.set(), stop)
+    assert out.read_bytes() == b"existing"
+    assert not list(tmp_path.glob(".merging_*"))
 
 
 @needs_ffmpeg

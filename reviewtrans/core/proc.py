@@ -152,11 +152,12 @@ class MediaInfo:
     has_video: bool = False
 
 
-def probe(path: str | Path) -> MediaInfo:
+def probe_data(path: str | Path, *, hash_headers: bool = False) -> dict:
     ffprobe = require_tool("ffprobe")
     result = subprocess.run(
         [
             str(ffprobe), "-v", "error", "-print_format", "json",
+            *(["-show_data_hash", "sha256"] if hash_headers else []),
             "-show_format", "-show_streams", str(path),
         ],
         stdout=subprocess.PIPE,
@@ -167,11 +168,15 @@ def probe(path: str | Path) -> MediaInfo:
         check=False,
         **subprocess_kwargs(),
     )
-    info = MediaInfo()
     try:
-        data = json.loads(result.stdout or "{}")
+        return json.loads(result.stdout or "{}")
     except json.JSONDecodeError:
-        return info
+        return {}
+
+
+def probe(path: str | Path) -> MediaInfo:
+    data = probe_data(path)
+    info = MediaInfo()
     try:
         info.duration = float(data.get("format", {}).get("duration", 0) or 0)
     except ValueError:

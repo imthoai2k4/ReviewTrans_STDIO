@@ -84,6 +84,38 @@ def test_merge_videos_fast_copy_and_with_layers(tmp_path, home, qapp):
 
 
 @needs_ffmpeg
+@pytest.mark.parametrize("reencode,container", [(False, "mp4"), (True, "mp4"), (False, "mkv"), (True, "mkv")])
+def test_merge_without_output_extension(tmp_path, home, reencode, container):
+    from reviewtrans.ui.pages.tools import merge_videos
+
+    clip = tmp_path / "ep.mp4"
+    _make_clip(clip, 160, 120, 1)
+    output = tmp_path / "S08"
+    result = merge_videos(
+        [str(clip)] * 2, str(output), reencode, lambda *_: None, lambda *_: None, threading.Event(),
+        render_settings=RenderSettings(video_codec="libx264", container=container),
+    )
+    assert Path(result) == output.with_suffix(f".{container}")
+    assert not output.exists()
+    info = probe(result)
+    assert info.has_audio and info.duration == pytest.approx(2, abs=0.1)
+
+
+def test_merge_output_validation(tmp_path):
+    from reviewtrans.ui.pages.tools import _merge_output_path
+
+    source = tmp_path / "ep.mp4"
+    source.touch()
+    assert _merge_output_path("S08.MKV", "mp4") == Path("S08.MKV")
+    with pytest.raises(ValueError, match="video nguồn"):
+        _merge_output_path(str(source.with_suffix("")), "mp4", [str(source)])
+    with pytest.raises(ValueError, match="tên video"):
+        _merge_output_path(str(tmp_path), "mp4")
+    with pytest.raises(ValueError, match="mp4"):
+        _merge_output_path("S08.txt", "mp4")
+
+
+@needs_ffmpeg
 def test_merge_videos_mixed_sizes_and_audio(tmp_path, home):
     from reviewtrans.ui.pages.tools import merge_videos
 
@@ -202,6 +234,30 @@ def test_auto_merge_failure_or_stop_preserves_output(tmp_path, home):
         merge_videos([str(a)] * 2, str(out), False, lambda *_: None, lambda *_: stop.set(), stop)
     assert out.read_bytes() == b"existing"
     assert not list(tmp_path.glob(".merging_*"))
+
+
+def test_tools_merge_save_filter_and_manual_name(qapp, home, tmp_path, monkeypatch):
+    from reviewtrans.ui.pages import tools
+    from reviewtrans.ui.state import AppState
+
+    page = tools.ToolsPage(AppState(SettingsStore()))
+    name = tmp_path / "S08"
+    monkeypatch.setattr(tools.QtWidgets.QFileDialog, "getSaveFileName", lambda *a, **kw: (str(name), "MKV (*.mkv)"))
+    page.pick_output()
+    assert page.output.text() == str(name.with_suffix(".mkv"))
+
+    existing = name.with_suffix(".mp4")
+    existing.touch()
+    page.output.setText(str(name))
+    monkeypatch.setattr(page, "paths", lambda: ["a.mp4", "b.mp4"])
+    prompts = []
+    monkeypatch.setattr(tools, "confirm", lambda parent, title, text: prompts.append(text))
+    page.toggle()
+    assert page.output.text() == str(existing)
+    assert str(existing) in prompts[0]
+    assert page.thread is None
+    page.shutdown()
+    page.close()
 
 
 @needs_ffmpeg

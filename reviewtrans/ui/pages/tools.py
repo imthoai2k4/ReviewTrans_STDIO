@@ -20,7 +20,7 @@ from ..jobs import FunctionThread, run_background
 from ..player.qt_backend import QtCanvas, QtPlayerBackend
 from ..state import AppState
 from ..theme import TEXT_DIM
-from ..widgets.common import VIDEO_FILTER, LogView, error, hint, media_picker, open_path, push_button, title_label, tool_button
+from ..widgets.common import VIDEO_FILTER, LogView, confirm, error, hint, media_picker, open_path, push_button, title_label, tool_button
 from ..widgets.layer_panel import LayerPanel
 
 
@@ -29,6 +29,23 @@ def _fmt_time(seconds: float) -> str:
     mins, secs = divmod(total, 60)
     hrs, mins = divmod(mins, 60)
     return f"{hrs}:{mins:02d}:{secs:02d}" if hrs else f"{mins:02d}:{secs:02d}"
+
+
+def _merge_output_path(output: str, container: str, sources: list[str] | None = None) -> Path:
+    output = output.strip()
+    path = Path(output)
+    if not path.name or path.is_dir() or output.endswith(("/", "\\")):
+        raise ValueError("Hãy nhập tên video ghép, ví dụ S08.mp4.")
+    if not path.suffix:
+        suffix = ".mkv" if container == "mkv" else ".mp4"
+        path = path.with_name(path.name.rstrip(".") + suffix)
+    if path.suffix.lower() not in (".mp4", ".mkv"):
+        raise ValueError("Video ghép cần có đuôi .mp4 hoặc .mkv.")
+    if sources and path.exists():
+        target = path.resolve()
+        if any(target == Path(source).resolve() for source in sources):
+            raise ValueError("Tên video ghép trùng với video nguồn. Hãy chọn tên khác.")
+    return path
 
 
 def merge_videos(
@@ -45,20 +62,20 @@ def merge_videos(
     ffmpeg = require_tool("ffmpeg")
     active_layers = [layer for layer in (layers or []) if layer.enabled]
 
-    out_path = Path(output).absolute()
+    render = render_settings or RenderSettings()
+    out_path = _merge_output_path(output, render.container, paths).absolute()
     out_path.parent.mkdir(parents=True, exist_ok=True)
     work = Path(tempfile.mkdtemp(prefix=".merging_", dir=out_path.parent))
     staged = work / ("output" + out_path.suffix)
     second = work / ("retry" + out_path.suffix)
     try:
         if not reencode and not active_layers:
-            smart_merge(paths, staged, ffmpeg, render_settings or RenderSettings(), log, progress, stop)
+            smart_merge(paths, staged, ffmpeg, render, log, progress, stop)
             staged.replace(out_path)
             return str(out_path)
 
         infos = [probe(p) for p in paths]
         total = sum(info.duration for info in infos)
-        render = render_settings or RenderSettings()
         encoder = pick_merge_encoder(render, ffmpeg, log)
         encoder_bin = Path(encoder.ffmpeg) if encoder.ffmpeg else ffmpeg
         width, height = next(((i.width, i.height) for i in infos if i.width > 0 and i.height > 0), (1920, 1080))
@@ -281,7 +298,7 @@ class ToolsPage(QtWidgets.QWidget):
 
         out_row = QtWidgets.QHBoxLayout()
         self.output = QtWidgets.QLineEdit()
-        self.output.setPlaceholderText("File đầu ra .mp4 hoặc .mkv")
+        self.output.setPlaceholderText("Tên video ghép (tự thêm .mp4 hoặc .mkv nếu thiếu)")
         out_row.addWidget(self.output, 1)
         out_row.addWidget(push_button("Chọn…", self.pick_output, "open"))
         self.reencode = QtWidgets.QCheckBox("Mã hoá lại toàn bộ")
@@ -482,12 +499,20 @@ class ToolsPage(QtWidgets.QWidget):
         self._clear_preview()
 
     def pick_output(self) -> None:
-        path, _ = QtWidgets.QFileDialog.getSaveFileName(
-            self, "Lưu video ghép", self.output.text(), "MP4 (*.mp4);;MKV (*.mkv)",
-            options=QtWidgets.QFileDialog.Option.DontUseNativeDialog,
+        filters = {"mp4": "MP4 (*.mp4)", "mkv": "MKV (*.mkv)"}
+        current = self.output.text()
+        container = Path(current).suffix.lower().lstrip(".") or self.state.settings.render.container
+        options = QtWidgets.QFileDialog.Option
+        path, selected = QtWidgets.QFileDialog.getSaveFileName(
+            self, "Lưu video ghép", current, ";;".join(filters.values()),
+            initialFilter=filters.get(container, filters["mp4"]),
+            options=options.DontUseNativeDialog | options.DontConfirmOverwrite,
         )
         if path:
-            self.output.setText(path)
+            try:
+                self.output.setText(str(_merge_output_path(path, "mkv" if selected == filters["mkv"] else "mp4")))
+            except ValueError as exc:
+                error(self, str(exc))
 
     def toggle(self) -> None:
         if self.thread is not None:
@@ -498,13 +523,17 @@ class ToolsPage(QtWidgets.QWidget):
         if len(paths) < 2 or not output:
             error(self, "Cần ít nhất 2 video và đường dẫn đầu ra.")
             return
+        render_settings = self.state.settings.render
+        try:
+            target = _merge_output_path(output, render_settings.container, paths)
+        except ValueError as exc:
+            error(self, str(exc))
+            return
+        output = str(target)
+        self.output.setText(output)
+        if target.exists() and not confirm(self, "Ghi đè video", f"Video đã tồn tại. Ghi đè {target}?"):
+            return
         self.preview_backend.pause()
-        if self._preview_path:
-            try:
-                if Path(output).resolve() == Path(self._preview_path).resolve():
-                    self._clear_preview()
-            except OSError:
-                pass
         self.log.clear()
         self.progress.setValue(0)
         self.run_button.setText("Dừng")
@@ -512,7 +541,6 @@ class ToolsPage(QtWidgets.QWidget):
         self.timer.start()
         reencode = self.reencode.isChecked()
         layers = [clone(layer) for layer in self.merge_doc.layers if layer.enabled]
-        render_settings = self.state.settings.render
 
         def work(progress, stop):
             return merge_videos(

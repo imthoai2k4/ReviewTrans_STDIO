@@ -21,6 +21,7 @@ class AppState(QtCore.QObject):
     settingsChanged = QtCore.pyqtSignal()
     videoChanged = QtCore.pyqtSignal(str)  # video_id của project đang mở được job cập nhật
     openVideoRequested = QtCore.pyqtSignal(str)
+    focusIssueRequested = QtCore.pyqtSignal(str, str, object)
     navigateRequested = QtCore.pyqtSignal(str)
     flushRequested = QtCore.pyqtSignal()  # yêu cầu editor lưu ngay trước khi chạy job
     videosAboutToBeRemoved = QtCore.pyqtSignal(object)  # đóng Editor trước khi xoá dữ liệu

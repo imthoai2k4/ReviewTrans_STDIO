@@ -12,6 +12,7 @@ from ..theme import ACCENT, BORDER, DANGER, PANEL_2, SUCCESS, TEXT, TEXT_DIM, WA
 from ..widgets.common import hint, info, push_button, title_label
 from ..widgets.queue_run import QueueRunDialog
 from ..widgets.queue_table import QueueTable
+from ..widgets.qc import show_qc
 
 COLORS = {
     PENDING: TEXT_DIM, RUNNING: ACCENT, DONE: SUCCESS, ERROR: DANGER,
@@ -51,6 +52,9 @@ class QueuePage(QtWidgets.QWidget):
         self.run_selected_button = push_button("Chọn video để chạy…", lambda: self._run_project(False), "run")
         toolbar.addWidget(self.run_all_button)
         toolbar.addWidget(self.run_selected_button)
+        qc = push_button("QC", self._check_quality)
+        qc.setToolTip("Kiểm tra các tập đã chọn hoặc toàn bộ project đang mở")
+        toolbar.addWidget(qc)
         toolbar.addStretch()
         self.stop_button = push_button("Tạm dừng", self.queue.pause, "stop")
         self.stop_button.setToolTip("Dừng video hiện tại và giữ toàn bộ hàng đợi để tiếp tục sau.")
@@ -356,6 +360,11 @@ class QueuePage(QtWidgets.QWidget):
         for button in (self.run_selected_button, self.run_all_button):
             button.setEnabled(has_videos)
             button.setToolTip("Chọn từ video của project đang mở." if has_videos else "Mở project có video để chạy.")
+
+    def _check_quality(self):
+        store = self.state.store
+        ids = [j.video_id for j in self._selected_jobs() if store and j.project_root == str(store.root)]
+        show_qc(self, self.state, ids, batch=True)
 
     def _run_project(self, all_videos: bool) -> None:
         project, store = self.state.project, self.state.store

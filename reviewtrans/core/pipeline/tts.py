@@ -71,7 +71,8 @@ def needs_tts(ctx: RunContext, doc: VideoDoc, seg: Segment, key: str) -> bool:
     return bool(seg.text.strip()) and (seg.tts_key != key or tts_path(ctx, doc, seg) is None)
 
 
-def stale_voices(ctx: RunContext, doc: VideoDoc, segments: list[Segment]) -> list[Segment]:
+def stale_voices(ctx: RunContext, doc: VideoDoc, segments: list[Segment],
+                 *, context: ProjectContext | None = None) -> list[Segment]:
     if not doc.tracks.dub:
         return []
     cached = [s for s in segments if s.tts_file and not s.tts_error and s.tts_key]
@@ -82,8 +83,8 @@ def stale_voices(ctx: RunContext, doc: VideoDoc, segments: list[Segment]) -> lis
         provider = create_tts(resolved.profile)
     except ProviderError:
         return cached
-    context = ctx.store.load_context()
-    folder = ctx.store.tts_dir(doc.id)
+    context = context or ctx.store.load_context()
+    folder = ctx.store.video_dir(doc.id) / "cache" / "tts"
     stale = []
     for seg in cached:
         voice = resolve_voice(seg, context, provider, resolved.value)
@@ -142,7 +143,7 @@ def run_tts(
     force: bool = False,
     save=None,
     completed_ids: set[int] | None = None,
-    *, keep_previous: bool = False,
+    *, keep_previous: bool = False, single_attempt: bool = False,
 ) -> tuple[int, int]:
     """Tạo TTS cho các câu cần. Trả về (thành công, lỗi)."""
     resolved = tts_resolved(ctx, doc)
@@ -182,7 +183,8 @@ def run_tts(
         base = tts_dir / f"raw_{suffix}"
         target = tts_dir / f"seg_{suffix}.wav"
         last: Exception | None = None
-        for attempt in range(3):
+        attempts = 1 if single_attempt else 3
+        for attempt in range(attempts):
             ctx.check_stop()
             text = synthesis_text(seg.text)
             if attempt == 2 and text[-1:] not in ".!?。！？…":
@@ -209,8 +211,8 @@ def run_tts(
                 raise
             except Exception as exc:  # noqa: BLE001
                 last = exc
-                if attempt < 2:
-                    ctx.log(f"  câu #{seg.id}: {exc} — tạo lại ({attempt + 2}/3)")
+                if attempt + 1 < attempts:
+                    ctx.log(f"  câu #{seg.id}: {exc} — tạo lại ({attempt + 2}/{attempts})")
             finally:
                 if raw is not None and raw != target:
                     _remove_cached_file(raw, ctx)

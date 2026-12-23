@@ -7,6 +7,7 @@ import types
 import typing
 import uuid
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Any, TypeVar, get_args, get_origin, get_type_hints
 
 T = TypeVar("T")
@@ -18,6 +19,12 @@ def to_dict(obj: Any) -> Any:
     return dataclasses.asdict(obj)
 
 
+@lru_cache(maxsize=64)
+def _field_types(cls: type) -> dict[str, Any]:
+    # Chỉ giữ kiểu của lớp, không giữ nội dung câu hoặc dữ liệu project.
+    return get_type_hints(cls)
+
+
 def from_dict(cls: type[T], data: Any) -> T:
     """Dựng dataclass từ dict, bỏ qua khoá lạ và giữ mặc định cho khoá thiếu."""
     if not isinstance(data, dict):
@@ -25,7 +32,7 @@ def from_dict(cls: type[T], data: Any) -> T:
     data = dict(data)
     if cls.__name__ in ("Project", "VideoDoc") and data.get("asr_engine") in ("whisper", "auto"):
         data["asr_engine"] = "paraformer"
-    hints = get_type_hints(cls)
+    hints = _field_types(cls)
     kwargs = {}
     for f in dataclasses.fields(cls):
         if f.name in data:
@@ -180,6 +187,18 @@ class TrackState:
 
 
 @dataclass
+class Shortening:
+    """Một phương án dự phòng hoặc một lần rút gọn có thể hoàn tác."""
+    basis: str = ""
+    text: str = ""
+    original: str = ""
+    old_file: str = ""
+    old_key: str = ""
+    old_duration: float = 0.0
+    automatic: bool = False
+
+
+@dataclass
 class Segment:
     id: int = 0
     start: float = 0.0
@@ -193,6 +212,7 @@ class Segment:
     tts_duration: float = 0.0
     locked: bool = False  # không bị dịch đè khi chạy lại
     tts_error: str = ""
+    shortening: Shortening | None = None
 
     @property
     def duration(self) -> float:
@@ -412,6 +432,7 @@ class Project:
     template: VideoTemplate = field(default_factory=VideoTemplate)
     videos: list[VideoRef] = field(default_factory=list)
     batch_settings: BatchSettings | None = None
+    auto_shorten: bool = False
 
 
 # ---------------------------------------------------------------- context

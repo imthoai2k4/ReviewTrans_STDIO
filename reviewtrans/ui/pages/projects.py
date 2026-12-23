@@ -42,6 +42,7 @@ from ..widgets.common import (
     tool_button,
 )
 from ..widgets.run_preview import confirm_run
+from ..widgets.qc import show_qc
 from ..widgets.provider_field import ProviderField
 from ..widgets.style_editor import POSITIONS
 
@@ -332,6 +333,9 @@ class VideosTab(QtWidgets.QWidget):
         select_bar.addWidget(self.clear_selection_button)
         select_bar.addWidget(self.select_unfinished_button)
         select_bar.addWidget(self.select_error_button)
+        qc = push_button("QC", lambda: show_qc(self, state, self.selected_ids(), batch=True))
+        qc.setToolTip("Kiểm tra các tập đã chọn trước khi xuất. Không chọn tập nào để kiểm tra cả project.")
+        select_bar.addWidget(qc)
         select_bar.addStretch()
         self.selection_summary = hint("")
         select_bar.addWidget(self.selection_summary)
@@ -1490,6 +1494,11 @@ class ProjectSettingsTab(QtWidgets.QWidget):
         self.translate_field = ProviderField(state, "translate", "project")
         self.context_profile = ComboBox()
         self.auto_context = QtWidgets.QCheckBox("Tự cập nhật ngữ cảnh sau mỗi video (cần LLM)")
+        self.auto_shorten = QtWidgets.QCheckBox("Tự rút gọn câu quá dài sau khi tạo giọng")
+        self.auto_shorten.setToolTip(
+            "Xin bản ngắn trong lượt cập nhật ngữ cảnh. Chỉ thử một lần cho câu gây trễ chưa khóa. "
+            "Có thể tăng token và phí TTS trực tuyến. Hoàn tác từng câu trong Editor."
+        )
         self.instructions = QtWidgets.QPlainTextEdit()
         self.instructions.setPlaceholderText("Chỉ dẫn thêm cho LLM, ví dụ: giữ nguyên tên chiêu thức Hán Việt; văn phong review hài hước…")
         self.instructions.setMaximumHeight(120)
@@ -1513,6 +1522,7 @@ class ProjectSettingsTab(QtWidgets.QWidget):
         form.addRow("Provider · model", self.translate_field)
         form.addRow("LLM cập nhật ngữ cảnh", self.context_profile)
         form.addRow("", self.auto_context)
+        form.addRow("", self.auto_shorten)
         form.addRow("Chỉ dẫn thêm", instructions_box)
         layout.addWidget(translate)
 
@@ -1544,6 +1554,7 @@ class ProjectSettingsTab(QtWidgets.QWidget):
             combo.currentIndexChanged.connect(self.commit)
         self.commit_timer = QtCore.QTimer(self, singleShot=True, interval=600, timeout=self.commit)
         self.auto_context.toggled.connect(self.commit)
+        self.auto_shorten.toggled.connect(self.commit)
         self.output_dir.changed.connect(self.commit)
         self.instructions.textChanged.connect(self._commit_later)
         self.auto_fill_default.toggled.connect(self._on_auto_fill_toggled)
@@ -1578,6 +1589,7 @@ class ProjectSettingsTab(QtWidgets.QWidget):
         )
         self.context_profile.set_value(project.context_profile)
         self.auto_context.setChecked(project.context_auto_update)
+        self.auto_shorten.setChecked(project.auto_shorten)
         if self.instructions.toPlainText() != project.instructions:
             self.instructions.setPlainText(project.instructions)
         self.auto_fill_default.setChecked(settings.auto_fill_instructions)
@@ -1632,6 +1644,7 @@ class ProjectSettingsTab(QtWidgets.QWidget):
         project.output_dir = self.output_dir.value()
         project.context_profile = self.context_profile.value() or ""
         project.context_auto_update = self.auto_context.isChecked()
+        project.auto_shorten = self.auto_shorten.isChecked()
         project.instructions = self.instructions.toPlainText().strip()
         self.state.save_project()
 

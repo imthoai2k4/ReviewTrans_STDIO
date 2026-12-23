@@ -7,7 +7,7 @@ from __future__ import annotations
 
 from typing import Callable
 
-from PyQt6 import QtCore, QtWidgets
+from PyQt6 import QtCore, QtWidgets, sip
 
 from ...core.config import TRANSLATE_KINDS, TTS_KINDS
 from ...core.models import clone
@@ -249,6 +249,8 @@ class ProviderField(QtWidgets.QWidget):
     # ------------------------------------------------------------ tải danh sách từ API
 
     def fetch_remote(self, silent: bool = False) -> None:
+        if sip.isdeleted(self):
+            return
         profile = self._effective().profile
         if profile is None:
             return
@@ -263,15 +265,19 @@ class ProviderField(QtWidgets.QWidget):
             return create_tts(snapshot).list_voices(language)
 
         def done(items) -> None:
-            self.fetch.setEnabled(True)
             _remote[key] = items
+            if sip.isdeleted(self):
+                return
+            self.fetch.setEnabled(True)
             remote_hub().updated.emit(key[0], key[1])
             if not silent:
                 self.value.showPopup()
 
         def fail(message: str) -> None:
-            self.fetch.setEnabled(True)
             _remote.setdefault(key, [])
+            if sip.isdeleted(self):
+                return
+            self.fetch.setEnabled(True)
             if not silent:
                 error(self, message, "Không lấy được danh sách")
 

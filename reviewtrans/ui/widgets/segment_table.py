@@ -9,7 +9,8 @@ from ..theme import ACCENT_DIM, DANGER, SUCCESS, TEXT_DIM, WARNING
 
 COLUMNS = ["#", "Bắt đầu", "Kết thúc", "Câu gốc", "Bản dịch", "TTS"]
 COL_ID, COL_START, COL_END, COL_SOURCE, COL_TEXT, COL_TTS = range(6)
-TTS_LABELS = {"ok": "✓", "missing": "—", "stale": "cũ", "fast": "nhanh"}
+TTS_LABELS = {"ok": "✓", "missing": "—", "stale": "cũ", "fast": "nhanh",
+              "long": "dài", "delayed": "trễ", "overlap": "chồng"}
 
 
 def short_time(seconds: float) -> str:
@@ -111,7 +112,7 @@ class SegmentModel(QtCore.QAbstractTableModel):
         if role == QtCore.Qt.ItemDataRole.ForegroundRole:
             if col == COL_TTS:
                 state = self.tts_status.get(seg.id, "missing")
-                return QtGui.QColor({"ok": SUCCESS, "stale": WARNING, "fast": WARNING}.get(state, TEXT_DIM))
+                return QtGui.QColor({"ok": SUCCESS, "long": DANGER, "missing": TEXT_DIM}.get(state, WARNING))
             if col == COL_TEXT and not seg.text:
                 return QtGui.QColor(DANGER)
             if col in (COL_ID, COL_START, COL_END):
@@ -202,7 +203,11 @@ class _SegmentFilterProxy(QtCore.QSortFilterProxyModel):
         if mode == "missing_tts":
             return tts_state in ("missing", "stale")
         if mode == "over_duration":
-            return tts_state == "fast" or (seg.tts_duration > 0 and seg.duration > 0 and seg.tts_duration > seg.duration + 0.05)
+            return tts_state in ("long", "fast", "delayed", "overlap")
+        if mode == "shorten":
+            return tts_state == "long" and not seg.locked
+        if mode == "shortened":
+            return bool(seg.shortening and seg.shortening.original and seg.shortening.text == seg.text)
         return True
 
 
@@ -296,6 +301,8 @@ class SegmentTable(QtWidgets.QTableView):
             ("translate", "Dịch lại câu đã chọn"),
             ("tts", "Tạo lại lồng tiếng câu đã chọn"),
             ("listen", "Nghe lồng tiếng"),
+            ("shorten", "Rút gọn và nghe thử…"),
+            ("undo_shorten", "Hoàn tác rút gọn"),
             (None, None),
             ("lock", "Khoá / mở khoá bản dịch"),
             ("copy_source", "Chép câu gốc sang bản dịch"),
@@ -311,6 +318,8 @@ class SegmentTable(QtWidgets.QTableView):
                 menu.addSeparator()
                 continue
             action = menu.addAction(label)
+            if key in ("shorten", "undo_shorten"):
+                action.setEnabled(len(ids) == 1 and not self.model_.read_only)
             action.triggered.connect(lambda _=False, k=key: self.contextAction.emit(k, ids))
         menu.exec(self.viewport().mapToGlobal(pos))
 

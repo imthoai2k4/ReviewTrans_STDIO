@@ -94,6 +94,11 @@ def summarize_run(ctx: RunContext, ids: list[str], steps: list[str], only_missin
         if unknown_tts:
             counts.append(f"{unknown_tts} chưa xác định được cấu hình TTS")
     summary = " · ".join(counts) + "\n\nCác bước đã chọn\n" + " → ".join(STEP_LABELS[s] for s in steps)
+    if ctx.project.auto_shorten:
+        if "context" in steps:
+            summary += "\nXin bản ngắn trong lượt cập nhật ngữ cảnh, có thể tăng token."
+        if "tts" in steps:
+            summary += "\nTự rút gọn nếu có bản ngắn phù hợp. TTS trực tuyến có thể tính phí giọng thử."
     if "render" in steps:
         info = hardware.load_cached()
         codec = hardware.resolve_encoder(render.codec, info)[0].codec

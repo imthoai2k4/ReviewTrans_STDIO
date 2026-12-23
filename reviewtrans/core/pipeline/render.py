@@ -18,6 +18,7 @@ from ..proc import parse_progress_time, require_tool, run
 from . import RunContext
 from .mix import filter_script_args, original_volume_filter, plan_clips, run_mix
 from .output import destinations, output_path as output_path, publish
+from .qc import check_export
 from .tts import voices_for_mix
 
 
@@ -318,6 +319,7 @@ def run_render(
     if checked is not segments:
         segments, mix_audio = checked, None
     output = next(iter(targets))
+    check_export(ctx, doc, segments, output.parent)
     output.parent.mkdir(parents=True, exist_ok=True)
     cache = ctx.store.cache_dir(doc.id)
     started = time.monotonic()

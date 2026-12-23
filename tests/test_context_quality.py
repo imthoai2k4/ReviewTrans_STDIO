@@ -41,6 +41,35 @@ def context_run(home, tmp_path, monkeypatch):
     return RunContext(store=store, project=project, settings=settings), docs, calls, responses
 
 
+@pytest.mark.parametrize("count", [20, 50])
+def test_project_instructions_only_sent_for_translation(context_run, monkeypatch, count):
+    ctx, (doc, _), _, _ = context_run
+    ctx.project.instructions = "Giữ lối xưng hô riêng của project XYZ."
+    ctx.settings.translate_batch_size = 50
+    ctx.store.save_context(ProjectContext(style_notes="Phim cổ trang."))
+    lines = [Segment(id=i, source=f"原文{i}") for i in range(1, count + 1)]
+    requests = []
+
+    class RecordingLLM(LLMTranslator):
+        def _call(self, system, prompt, key):
+            requests.append(system + "\n" + prompt)
+            if self.purpose == "context":
+                return json.dumps({"summary": "Tập đầu."})
+            return json.dumps([{"id": s.id, "text": f"Bản dịch {s.id}"} for s in lines])
+
+    profile = ProviderProfile(kind="gemini", options={"request_interval": 0})
+    monkeypatch.setattr(pipeline, "make_translator", lambda *_: RecordingLLM(profile))
+    monkeypatch.setattr(pipeline, "context_llm", lambda *_: RecordingLLM(profile))
+    pipeline.run_translate(ctx, doc, lines)
+    pipeline.update_context(ctx, doc, lines)
+
+    translation, update = requests
+    assert ctx.project.instructions in translation
+    assert ctx.project.instructions not in update
+    assert "Phim cổ trang." in update
+    assert lines[-1].source in update and f"Bản dịch {count}" in update
+
+
 def test_context_cache_content_changes_force_and_old_episode_order(context_run):
     ctx, (first, second), calls, responses = context_run
     lines = [Segment(id=1, source="甲", text="Giáp")]

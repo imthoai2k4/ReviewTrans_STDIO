@@ -9,7 +9,7 @@ from PyQt6 import QtCore, QtGui, QtWidgets
 from ...core.models import LAYER_TYPES, Layer, Segment, VideoDoc
 from ...core.pipeline.mix import Clip, plan_clips
 from ..icons import icon
-from ..theme import ACCENT, BORDER, PANEL, PANEL_2, TEXT, TEXT_DIM, TRACK_COLORS, WARNING
+from ..theme import ACCENT, BORDER, DANGER, PANEL, PANEL_2, TEXT, TEXT_DIM, TRACK_COLORS, WARNING
 
 HEADER_W = 170
 RULER_H = 24
@@ -41,6 +41,7 @@ class Timeline(QtWidgets.QWidget):
         self.segments: list[Segment] = []
         self._starts: list[float] = []
         self.clips: list[Clip] = []
+        self.omitted: set[int] = set()
         self._clip_starts: list[float] = []
         self.rows: list[Row] = []
         self.duration = 60.0
@@ -60,6 +61,7 @@ class Timeline(QtWidgets.QWidget):
 
     def set_document(self, doc: VideoDoc | None, segments: list[Segment]) -> None:
         self.doc = doc
+        self.omitted.clear()
         self.duration = max(1.0, (doc.duration if doc else 0) or 60.0)
         self.set_segments(segments)
         self.rebuild_rows()
@@ -70,7 +72,7 @@ class Timeline(QtWidgets.QWidget):
         self.refresh_clips()
 
     def refresh_clips(self) -> None:
-        self.clips = plan_clips(self.doc, self.segments) if self.doc else []
+        self.clips = plan_clips(self.doc, self.segments, omit=self.omitted) if self.doc else []
         self._clip_starts = [c.start for c in self.clips]
         self.update()
 
@@ -299,7 +301,11 @@ class Timeline(QtWidgets.QWidget):
         for clip in self.clips[first:last]:
             fast = clip.tempo > 1.05
             label = f"x{clip.tempo:.2f} " if fast else ""
-            color = WARNING if clip.tempo > 1.35 else TRACK_COLORS["dub"]
+            if clip.too_long:
+                label = "Dài · " + label
+            elif clip.delay > 0.05:
+                label = f"Trễ {clip.delay:.2f}s · " + label
+            color = {"long": DANGER, "delayed": WARNING, "overlap": WARNING}.get(clip.status, TRACK_COLORS["dub"])
             self._block(painter, clip.start, clip.start + clip.length, inner, color,
                         label + clip.segment.text, selected=clip.segment.id == self.selected_segment)
 

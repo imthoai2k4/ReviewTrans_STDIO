@@ -5,7 +5,7 @@
 | Giai đoạn | Trọng tâm | Điều kiện chuyển giai đoạn |
 | --- | --- | --- |
 | 1 | Sửa 7 lỗi và bổ sung sao lưu | Các tình huống từng gây mất dữ liệu hoặc xuất sai đều có kiểm thử đạt. Khôi phục được bản sao lưu. |
-| 2 | Kiểm tra chất lượng trước khi xuất | Người dùng tìm được câu có vấn đề, duyệt cách sửa và kiểm tra lại cả lô video. |
+| 2 | Kiểm tra chất lượng trước khi xuất | Tự sửa bản dịch trước khi tạo giọng, giữ nguyên câu người dùng đã khóa và cho phép kiểm tra lại cả lô video. |
 | 3 | Tối ưu thao tác và tài nguyên | Có thể hoàn tác, sửa nhiều tập, theo dõi chi phí và dọn cache an toàn. |
 
 ## Giai đoạn 1 — Bảo vệ dữ liệu và sửa lỗi xử lý video
@@ -82,18 +82,28 @@ Các kiểm thử hồi quy giai đoạn 1 nằm trong [kiểm thử xuất vide
 
 Triển khai kiểm tra cục bộ trước, sau đó bổ sung các tùy chọn dùng AI. Tận dụng trạng thái câu và lồng tiếng đã có trong Editor.
 
-- [ ] **2.1. Bảng kiểm tra chất lượng trước khi xuất (QC)**
+**Mốc hiệu năng dùng cho cả giai đoạn 2** — Giữ nguyên đường dịch mặc định, không tự gọi thêm API rà soát, rút gọn hoặc tạo giọng thử. Chỉ quét sâu WAV khi người dùng chọn QC. Chạy `python scripts/benchmark_translation.py` trước và sau mỗi đợt trên cùng máy. Dùng `--baseline-ms` với kết quả trước sửa để cảnh báo nếu phần xử lý cục bộ tăng quá 5%. Đây là ngưỡng kỹ thuật đề xuất. Phải kiểm tra thêm số lượt gửi và kích thước nhóm câu.
+
+**Đo ngày 16/12/2026** — Đã tối ưu đọc danh sách câu bằng cách dùng lại thông tin kiểu dữ liệu của từng lớp. Tập mẫu 600 câu vẫn gửi 3 lượt giả lập, mỗi lượt 200 câu. Thời gian xử lý cục bộ giảm từ 207,9 ms ở `4453a2f` xuống 151,0 ms (giảm 27,4%). Mỗi phiên bản đo ba đợt xen kẽ trên cùng máy, lấy trung vị của ba kết quả. Mỗi đợt bỏ một lượt làm nóng rồi đo 11 lần. Phép đo gồm đọc, dịch giả lập và lưu dữ liệu, không tính thời gian mạng, cập nhật ngữ cảnh, lồng tiếng hoặc xuất video.
+
+- [x] **2.1. Bảng kiểm tra chất lượng trước khi xuất (QC)**
+  - **Đã thực hiện ngày 16/12/2026 trên nền `4453a2f`** — Nút QC ở Project, Editor và Hàng đợi. Kiểm tra nhanh lúc xuất. Khi thử lại sau khi thay bản dịch và WAV 440 Hz bằng WAV 880 Hz, video đã dùng âm 880 Hz và SRT mới. Giữ bản trộn khi còn khớp.
+  - **Đã kiểm tra** — Lô bốn tập ghi nhận đúng 8 cảnh báo trên 6 câu và 1 tập thiếu nguồn. Ba tập còn lại đều xuất đủ 10 giây kèm SRT. Sửa hai tập có cảnh báo rồi mở lại project chỉ còn lỗi thiếu nguồn. Đã bổ sung 17 kiểm thử. Toàn bộ có 468 bài đạt và 2 bài Piper bỏ qua vì thiếu bộ chạy kèm đủ ba giọng offline. Đã thử riêng giọng Ngọc Huyền New. Một lượt chạy Qt ẩn ghi ngoại lệ libmpv đã nêu ở giai đoạn 1. Lượt cuối trả mã 0.
   - Tổng hợp theo tập và theo lô các câu chưa dịch, còn ký tự ngôn ngữ nguồn, thiếu hoặc cũ giọng đọc, vượt tốc độ cho phép, chồng thời gian và nằm ngoài video. Kiểm tra đường dẫn xuất, tệp nguồn và dung lượng trống.
   - Phân biệt lỗi cần dừng với cảnh báo có thể bỏ qua. Cho phép nhấn vào từng dòng để mở đúng tập, đúng câu và kiểm tra lại sau khi sửa.
   - **Nghiệm thu** — Chạy thử một lô có cả tập hợp lệ và tập chứa lỗi đã biết. Bảng đếm đúng từng loại, không báo thiếu TTS khi đã tắt lồng tiếng và không dừng cả lô vì một cảnh báo.
 
-- [ ] **2.2. Rà soát bản dịch bằng AI theo ngữ cảnh phim**
-  - Đối chiếu câu gốc, bản dịch, tên nhân vật, cách xưng hô và thuật ngữ đã chốt. Hiển thị lý do, câu hiện tại và phương án sửa để người dùng duyệt.
-  - **Nghiệm thu** — Kiểm tra bằng bộ câu mẫu có lỗi và câu đúng. Chỉ thay đổi đề xuất được duyệt, giữ nguyên câu khóa và giữ bản dịch hiện tại khi API lỗi.
+- [ ] **2.2. Rà soát và tự động sửa bản dịch bằng AI theo ngữ cảnh phim**
+  - **Phương án đã chốt ngày 16/12/2026.** Khi bật rà soát, tự động áp dụng mọi bản sửa hợp lệ của AI trước khi tạo giọng. **Chỉ câu người dùng đã khóa được miễn sửa.** Câu đã chỉnh tay nhưng chưa khóa vẫn được tự sửa. Không phân loại lỗi để chờ duyệt, không đặt ngưỡng tin cậy và không dừng hàng đợi để hỏi xác nhận.
+  - Với tập 20–50 câu dịch trong một nhóm và cần cập nhật ngữ cảnh, giữ 2 lượt API khi thành công ngay. Chỉ lượt dịch nhận prompt chỉ dẫn chung của project (`project.instructions`). Lượt cập nhật ngữ cảnh kiêm rà soát dùng dữ liệu phim và quy tắc rà soát riêng. Không gửi lại prompt chung, không gọi API riêng để rà soát.
+  - Lưu lịch sử theo tập và câu, gồm bản trước, bản sau và lý do. Cho phép xem báo cáo sau khi chạy và hoàn tác theo câu, tập hoặc cả project.
+  - **Nghiệm thu** — Chạy thử lô 200 tập giả lập không cần xác nhận. Kiểm tra cả câu khóa trong lúc chờ API, bản sửa dùng cho TTS và SRT, lịch sử và hoàn tác. Lỗi riêng ở phần rà soát không làm mất cập nhật ngữ cảnh hợp lệ hoặc phát sinh lượt gọi lại. Đo trên cùng 10–20 tập thực tế, mục tiêu thời gian trung bình cả hai lượt tăng tối đa 5%. Xem [thiết kế và cách đo](nghien-cuu-giai-doan-2.md).
 
-- [ ] **2.3. Rút gọn câu dịch vượt thời lượng**
-  - Dựa trên thời lượng TTS thực tế, khoảng nghỉ và giới hạn tốc độ để chọn câu cần xử lý. Cho xem bản gốc, bản rút gọn và nghe thử trước khi áp dụng.
-  - **Nghiệm thu** — Sau khi duyệt, chỉ tạo lại giọng cho câu đã sửa. Đo lại thời lượng, đánh dấu câu vẫn quá dài và cho phép trở về bản trước.
+- [x] **2.3. Rút gọn câu dịch vượt thời lượng**
+  - **Đã triển khai ngày 17/12/2026.** Editor, Timeline và QC phân biệt câu tự vượt khung với câu bị trễ theo. Có thể tới câu gây trễ, so sánh giọng, dùng lại WAV đã thử và hoàn tác từng câu sau khi mở lại project.
+  - **Chạy lô.** Tùy chọn tự rút gọn trong Cấu hình project mặc định tắt. Xin bản ngắn trong lượt cập nhật ngữ cảnh sẵn có. Mỗi câu chưa khóa tự vượt khung chỉ thử một bản. Nếu thiếu bản ngắn, giọng không đạt hoặc vẫn dài thì giữ nguyên và chạy tiếp. TTS trực tuyến có thể tính phí cho bản thử.
+  - **Đã kiểm tra.** 33 kiểm thử mới. Toàn bộ có 503 bài đạt, 2 bài Piper cần đủ ba giọng bị bỏ qua. Tập thử 90 giây, 40 câu với giọng Ngọc Huyền New tạo thêm 3 WAV và giảm từ 8 xuống 2 câu trễ. Đã kiểm tra MP4, SRT và dùng lại WAV. Lượt API ngôn ngữ được giả lập.
+  - **Hiệu năng cần theo dõi.** Mục tiêu cộng dồn của giai đoạn 2 là tăng tối đa 5% thời gian hoàn thành trung bình một tập. Đo riêng chi phí gọi AI thực tế và chất lượng bản rút gọn trước khi cân nhắc bật mặc định.
 
 ## Giai đoạn 3 — Tối ưu thao tác, chi phí và lưu trữ
 

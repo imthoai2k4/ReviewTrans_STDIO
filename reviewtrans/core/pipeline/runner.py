@@ -9,10 +9,11 @@ from ..proc import StopRequested
 from ..providers import ProviderError
 from . import RunContext
 from .asr import ensure_media_info, run_asr
-from .mix import run_mix
+from .mix import mix_stamp, run_mix
 from .render import run_render
+from .shorten import auto_shorten
 from .translate import run_translate, update_context
-from .tts import run_tts, voices_for_mix
+from .tts import run_tts, stale_voices, voices_for_mix
 
 PIPELINE_ORDER = ["asr", "translate", "context", "tts", "mix", "render"]
 STEP_LABELS = {**STAGE_LABELS, "context": "Cập nhật ngữ cảnh"}
@@ -32,6 +33,7 @@ class PipelineCheckpoint:
     completed_steps: set[str] = field(default_factory=set)
     translated_ids: set[int] = field(default_factory=set)
     tts_ids: set[int] = field(default_factory=set)
+    mix_stamp: str = ""
 
 
 class VideoPipeline:
@@ -67,6 +69,9 @@ class VideoPipeline:
         self._mixed_segments = None
         ctx.check_stop()
         steps = ordered_steps(steps)
+        if start_at == "render" and "render" in steps:
+            # Bước trộn đã xong có thể không còn đúng sau khi sửa tập bị lỗi.
+            start_at = "mix"
         if start_at:
             steps = steps[steps.index(start_at):]
         if "asr" in steps and self.segments and not self.force_asr:
@@ -77,6 +82,15 @@ class VideoPipeline:
         ensure_media_info(self.doc)
         for step in steps:
             ctx.check_stop()
+            if step == "mix" and "mix" in self.checkpoint.completed_steps and "render" in steps:
+                if (self.doc.stage("mix") != STATE_DONE or not self.checkpoint.mix_stamp
+                        or stale_voices(ctx, self.doc, self.segments)
+                        or mix_stamp(ctx, self.doc, self.segments) != self.checkpoint.mix_stamp):
+                    ctx.log("Bản trộn thiếu hoặc đã thay đổi, trộn lại trước khi xuất.")
+                    self.checkpoint.completed_steps.discard("mix")
+                    self.checkpoint.completed_steps.discard("render")
+                else:
+                    self._mixed_segments = self.segments
             if step in self.checkpoint.completed_steps:
                 continue
             if step == "context" and not (ctx.project.context_auto_update or force_context):
@@ -90,6 +104,8 @@ class VideoPipeline:
                 self.save()
             try:
                 warning = self._run_step(step, only_missing)
+                if step == "mix" and "render" in steps:
+                    self.checkpoint.mix_stamp = mix_stamp(ctx, self.doc, self._mixed_segments or self.segments)
             except StopRequested:
                 if stage:
                     self.doc.set_stage(stage, STATE_STALE)
@@ -147,6 +163,7 @@ class VideoPipeline:
             self.doc.mark_stale_from("mix")
             if failed > 1:
                 raise RuntimeError(f"{failed} câu tạo lồng tiếng thất bại (các câu khác đã lưu).")
+            auto_shorten(ctx, self.doc, self.segments)
             if failed:
                 skipped = next(s for s in self.segments if s.tts_error and s.text.strip())
                 warning = f"Bỏ qua lồng tiếng câu #{skipped.id}, giữ phụ đề và tiếp tục các bước đã chọn."
@@ -158,10 +175,5 @@ class VideoPipeline:
             self.doc.mark_stale_from("render")
         elif step == "render":
             mix = ctx.store.cache_dir(self.video_id) / "mix.wav"
-            segments = self._mixed_segments
-            if segments is None:
-                segments = voices_for_mix(ctx, self.doc, self.segments, save=self.save_segments)
-                if segments is not self.segments:
-                    run_mix(ctx, self.doc, segments)
-            output = run_render(ctx, self.doc, segments, mix if mix.exists() else None)
+            output = run_render(ctx, self.doc, self._mixed_segments or self.segments, mix if mix.exists() else None)
             self.doc.last_output = str(output)

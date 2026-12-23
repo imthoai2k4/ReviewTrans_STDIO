@@ -16,12 +16,12 @@ from ...core.models import (
     VideoDoc,
     clone,
 )
-from ...core.pipeline import RunContext
+from ...core.pipeline import RunContext, shorten
 from ...core.pipeline.asr import audio_cache_path, extract_audio
-from ...core.pipeline.mix import plan_clips, run_mix
+from ...core.pipeline.mix import Clip, run_mix
 from ...core.pipeline.render import run_render
 from ...core.pipeline.translate import translate_segments
-from ...core.pipeline.tts import resolve_voice, run_tts, segment_key, tts_path, tts_resolved, voices_for_mix
+from ...core.pipeline.tts import resolve_voice, run_tts, segment_key, stale_voices, tts_path, tts_resolved, voices_for_mix
 from ...core.resolve import resolve
 from ...core.providers.tts import create_tts
 from ...core.proc import StopRequested, probe
@@ -52,16 +52,28 @@ from ..widgets.segment_table import SegmentTable
 from ..widgets.style_editor import StyleEditor
 from ..widgets.timeline import TimelinePanel
 from ..widgets.provider_field import ProviderField
+from ..widgets.qc import show_qc
+from ..widgets.shorten import ShortenDialog
 from ..widgets.waveform import load_peaks
 
 ALL_STEPS = ["asr", "translate", "context", "tts", "mix", "render"]
 BUILTIN_PRESET_NAMES = {preset.name for preset in builtin_presets()}
 
 
-def format_duration_status(segment: Segment, tempo: float | None = None) -> tuple[str, str]:
+def format_duration_status(segment: Segment, tempo: float | None = None, *, clip: Clip | None = None) -> tuple[str, str]:
     """Định dạng trạng thái chênh lệch thời lượng câu gốc và âm thanh TTS."""
     slot = max(0.0, segment.end - segment.start)
     chars = len(segment.text.strip())
+    if clip:
+        label = f"WAV {segment.tts_duration:.2f}s · Phát {clip.tempo:.2f}×"
+        if clip.too_long:
+            action = "Đã khóa" if segment.locked else "Cần rút gọn"
+            return f"{action} · {label} · Vượt {clip.excess:.2f}s", DANGER
+        if clip.delay > 0.05:
+            return f"Trễ {clip.delay:.2f}s từ câu #{clip.delayed_by} · {label}", WARNING
+        if clip.timing_conflict:
+            return f"Kiểm tra mốc thời gian · {label}", WARNING
+        return f"Vừa khớp · {label}", SUCCESS
     if segment.tts_duration > 0:
         speed = tempo if tempo is not None else (segment.tts_duration / max(0.05, slot))
         diff = segment.tts_duration - slot
@@ -132,6 +144,7 @@ class SegmentInspector(QtWidgets.QWidget):
         super().__init__(parent)
         self.segment: Segment | None = None
         self._tempo: float | None = None
+        self._clip: Clip | None = None
         self._loading = False
         self._pending_fields: set[str] = set()
         self._text_timer = QtCore.QTimer(self, singleShot=True, interval=300, timeout=self._flush_text)
@@ -163,6 +176,9 @@ class SegmentInspector(QtWidgets.QWidget):
         form.addRow("Câu gốc", self.source)
         form.addRow("Bản dịch", self.text)
         form.addRow("", self.duration_badge)
+        self.go_cause = push_button("", self._jump_to_cause)
+        self.go_cause.hide()
+        form.addRow("", self.go_cause)
         form.addRow("Người nói", self.speaker)
         form.addRow("Giọng riêng", self.voice)
         form.addRow("", self.info)
@@ -173,6 +189,8 @@ class SegmentInspector(QtWidgets.QWidget):
             ("tts", "Lồng tiếng lại", "speaker", "Tạo lại lồng tiếng câu đang chọn (Ctrl+Shift+D)"),
             ("listen", "Nghe", "play", "Nghe lồng tiếng câu đang chọn (Ctrl+L)"),
             ("lock", "Khoá/Mở", "lock", "Khoá / mở khoá bản dịch (Ctrl+Shift+K)"),
+            ("shorten", "Rút gọn…", "", "Sửa lời, nghe thử và so sánh thời lượng"),
+            ("undo_shorten", "Hoàn tác rút gọn", "", "Phục hồi bản dịch và giọng trước khi rút gọn"),
         )):
             button = push_button(label, lambda _=False, k=key: self._emit_action(k), name)
             button.setToolTip(tip)
@@ -191,6 +209,10 @@ class SegmentInspector(QtWidgets.QWidget):
         self.voice.currentTextChanged.connect(lambda _t: self._commit("voice"))
         self.setEnabled(False)
 
+    def _jump_to_cause(self) -> None:
+        if self._clip and self._clip.delayed_by is not None:
+            self.action.emit("cause", [self._clip.delayed_by])
+
     def _emit_action(self, key: str) -> None:
         if self.segment:
             self.flush()
@@ -201,17 +223,20 @@ class SegmentInspector(QtWidgets.QWidget):
         self.speaker.set_items([("", "")] + [(s, s) for s in speakers])
         self.voice.set_items([("", "(theo nhân vật / project)")] + voices)
         self._loading = False
-        self.show_segment(self.segment, tempo=self._tempo)
+        self.show_segment(self.segment, tempo=self._tempo, clip=self._clip)
 
-    def show_segment(self, segment: Segment | None, info_text: str = "", *, tempo: float | None = None) -> None:
+    def show_segment(self, segment: Segment | None, info_text: str = "", *, tempo: float | None = None,
+                     clip: Clip | None = None) -> None:
         if self.segment is not None and segment is not self.segment:
             self.flush()
         self.segment = segment
+        self._clip = clip
         self._tempo = tempo
         self.setEnabled(segment is not None)
         if segment is None:
             self._text_timer.stop()
             self._pending_fields.clear()
+            self.go_cause.hide()
             self.title.setText("—")
             self.duration_badge.setText("")
             self.info.setText("")
@@ -234,11 +259,15 @@ class SegmentInspector(QtWidgets.QWidget):
         self._update_duration_badge()
         self._loading = False
 
-    def set_tempo(self, tempo: float | None) -> None:
-        self._tempo = tempo
+    def set_clip(self, clip: Clip | None) -> None:
+        self._clip = clip
+        self._tempo = clip.tempo if clip else None
         self._update_duration_badge()
 
     def _update_duration_badge(self, draft_text: str | None = None) -> None:
+        self.go_cause.setVisible(bool(self._clip and self._clip.delay > 0.05))
+        if self._clip and self._clip.delay > 0.05:
+            self.go_cause.setText(f"Tới câu gây trễ #{self._clip.delayed_by}")
         if self.segment is None:
             self.duration_badge.setText("")
             return
@@ -248,7 +277,9 @@ class SegmentInspector(QtWidgets.QWidget):
             label = f"Thời lượng câu: {slot:.2f}s" + (f" · {chars} ký tự" if chars else "")
             color = TEXT_DIM
         else:
-            label, color = format_duration_status(self.segment, self._tempo)
+            label, color = format_duration_status(self.segment, self._tempo, clip=self._clip)
+            if not self._clip and self.segment.tts_file:
+                label, color = "Cần kiểm tra hoặc tạo lại giọng", TEXT_DIM
         self.duration_badge.setText(label)
         self.duration_badge.setStyleSheet(f"color: {color}; font-size: 12px;")
 
@@ -517,11 +548,16 @@ class EditorPage(QtWidgets.QWidget):
             ("all", "Tất cả"),
             ("untranslated", "Chưa dịch"),
             ("missing_tts", "Thiếu/cũ TTS"),
-            ("over_duration", "Vượt thời lượng"),
+            ("shorten", "Câu cần rút gọn"),
+            ("shortened", "Đã rút gọn"),
+            ("over_duration", "Dài / trễ / tăng tốc"),
             ("locked", "Đã khoá"),
         ])
         self.status_filter.setToolTip("Lọc nhanh câu theo trạng thái")
         search_row.addWidget(self.status_filter)
+        qc = push_button("QC", lambda: show_qc(self, self.state, [self.doc.id] if self.doc else []))
+        qc.setToolTip("Kiểm tra chất lượng tập này trước khi xuất")
+        search_row.addWidget(qc)
         self.count_label = QtWidgets.QLabel()
         self.count_label.setStyleSheet(f"color: {TEXT_DIM};")
         search_row.addWidget(self.count_label)
@@ -646,6 +682,7 @@ class EditorPage(QtWidgets.QWidget):
         s.projectChanged.connect(self._refresh_video_combo)
         s.videoChanged.connect(self._on_job_video_changed)
         s.openVideoRequested.connect(self.open_video)
+        s.focusIssueRequested.connect(self._focus_issue)
         s.videosAboutToBeRemoved.connect(self._on_videos_removed)
         s.flushRequested.connect(self.save_now)
         s.jobs.videoLocksChanged.connect(self._update_lock)
@@ -1118,6 +1155,16 @@ class EditorPage(QtWidgets.QWidget):
     def _segment(self, segment_id: int) -> Segment | None:
         return next((s for s in self.segments if s.id == segment_id), None)
 
+    def _focus_issue(self, video_id: str, source: str, before: Segment) -> None:
+        if (not self.doc or self.doc.id != video_id or self.doc.source_path != source
+                or self._segment(before.id) != before):
+            info(self, "Dữ liệu câu đã thay đổi. Hãy kiểm tra QC lại để mở đúng câu.")
+            return
+        self.search.clear()
+        self.status_filter.set_value("all")
+        self.backend.pause()
+        self._on_segment_clicked(before.id)
+
     def _on_segment_clicked(self, segment_id: int, seek: bool = True) -> None:
         self._selected_segment = segment_id
         self.timeline.selected_segment = segment_id
@@ -1132,6 +1179,7 @@ class EditorPage(QtWidgets.QWidget):
         seg = self._segment(self._selected_segment)
         info_text = ""
         tempo = None
+        clip = None
         if seg and self.doc:
             clip = next((c for c in self.timeline.clips if c.segment is seg), None)
             if clip:
@@ -1139,7 +1187,7 @@ class EditorPage(QtWidgets.QWidget):
                 info_text = f"Lồng tiếng {seg.tts_duration:.2f}s, phát ở tốc độ x{clip.tempo:.2f}"
             elif seg.text:
                 info_text = "Chưa có lồng tiếng"
-        self.segment_panel.show_segment(seg, info_text, tempo=tempo)
+        self.segment_panel.show_segment(seg, info_text, tempo=tempo, clip=clip)
 
     def _on_segment_edited(self, seg: Segment, field: str) -> None:
         if field in ("text", "voice", "speaker"):
@@ -1161,12 +1209,13 @@ class EditorPage(QtWidgets.QWidget):
             self._show_selected_segment()
         elif field in ("start", "end"):
             clip = next((c for c in self.timeline.clips if c.segment is seg), None)
-            self.segment_panel.set_tempo(clip.tempo if clip else None)
+            self.segment_panel.set_clip(clip)
         self._update_count_label()
         self.status_timer.start()
 
     def _on_timeline_segments(self, ids: list) -> None:
         self.mark_dirty("mix")
+        self.status_timer.start()
         self.schedule_remix()
         self.canvas.set_segments(self.segments)
         for seg in self.segments:
@@ -1179,6 +1228,9 @@ class EditorPage(QtWidgets.QWidget):
             return
         targets = [s for s in self.segments if s.id in ids]
         if not targets:
+            return
+        if action == "cause":
+            self._focus_issue(self.doc.id, self.doc.source_path, targets[0])
             return
         if action == "play":
             self.seek(targets[0].start)
@@ -1195,6 +1247,10 @@ class EditorPage(QtWidgets.QWidget):
         if self.read_only:
             return
         self.segment_panel.flush()
+        if action in ("shorten", "undo_shorten"):
+            if len(targets) == 1:
+                self._shorten_selected(targets[0], undo=action == "undo_shorten")
+            return
         if len(targets) > 1 and action in {"copy_source", "clear_text", "merge", "tts"}:
             if not self.state.backup_project():
                 return
@@ -1388,6 +1444,66 @@ class EditorPage(QtWidgets.QWidget):
         )
         self.state.track_video_task(ctx.store, doc.id, task)
 
+    def _shorten_selected(self, seg: Segment, *, undo: bool) -> None:
+        if seg.locked:
+            info(self, "Câu đã khóa. Hãy mở khóa trước khi sửa.")
+            return
+        self.save_now()
+        if self.read_only or self.dirty:
+            return
+        ctx, doc, lines = self._ctx(), clone(self.doc), clone(self.segments)
+        ctx.project = clone(ctx.project)
+        index = next(i for i, s in enumerate(self.segments) if s is seg)
+        original = lines[index]
+        draft = None
+        try:
+            if undo:
+                updated = shorten.restored(original)
+                if updated is None:
+                    info(self, "Không có bản trước hoặc nội dung câu đã thay đổi.")
+                    return
+            else:
+                self._refresh_tts_status()
+                if (not doc.tracks.dub or not original.text.strip() or not original.tts_key
+                        or original.id in self.timeline.omitted or not tts_path(ctx, doc, original)):
+                    info(self, "Hãy bật lồng tiếng và tạo giọng hiện tại trước khi rút gọn.")
+                    return
+                self.backend.pause()
+                dialog = ShortenDialog(self, self.state, self.clip_player, ctx, doc, lines,
+                                       index, self.timeline.omitted.copy())
+                try:
+                    if not dialog.exec() or dialog.draft is None:
+                        return
+                    draft = dialog.draft
+                finally:
+                    dialog.deleteLater()
+                updated = shorten.accepted(original, draft, automatic=False)
+            if (not self._is_current_video(ctx.store.root, doc.id) or self.read_only
+                    or self.state.is_video_locked(doc.id) or self.segments != lines
+                    or self.doc != doc or self.state.project != ctx.project):
+                info(self, "Dữ liệu đã thay đổi. Hãy mở lại câu để kiểm tra.")
+                return
+            current = self._ctx()
+            if (not updated.tts_key or stale_voices(current, doc, [updated])
+                    or tts_path(current, doc, updated) is None):
+                info(self, "Giọng đã đổi hoặc WAV không còn hợp lệ. Đã giữ nguyên câu.")
+                return
+            replacement = lines.copy()
+            replacement[index] = updated
+            if not ctx.store.save_if_unchanged(doc.id, lines, replacement):
+                info(self, "Danh sách câu đã thay đổi trên đĩa. Đã bỏ qua thao tác.")
+                return
+            draft = None  # WAV đã thuộc project.
+            self.segments[index] = updated
+            self._after_bulk_edit("mix")
+            self.save_now()
+            self._refresh_tts_status()
+        except OSError as exc:
+            self.state.report_error(exc)
+        finally:
+            if draft is not None:
+                shorten.discard(ctx, doc, draft)
+
     def _refresh_tts_status(self) -> None:
         if not (self.doc and self.state.store and self.state.project):
             return
@@ -1400,7 +1516,6 @@ class EditorPage(QtWidgets.QWidget):
             self.table.model_.set_tts_status({})
             return
         context = self.state.load_context()
-        clips = {c.segment.id: c for c in plan_clips(self.doc, self.segments)}
         status = {}
         for seg in self.segments:
             if not seg.tts_file or tts_path(ctx, self.doc, seg) is None:
@@ -1409,11 +1524,14 @@ class EditorPage(QtWidgets.QWidget):
             key = segment_key(seg, profile, resolve_voice(seg, context, provider, resolved.value), self.doc.audio.speed)
             if key != seg.tts_key:
                 status[seg.id] = "stale"
-            elif seg.id in clips and clips[seg.id].tempo > 1.35:
-                status[seg.id] = "fast"
             else:
                 status[seg.id] = "ok"
+        self.timeline.omitted = {key for key, value in status.items() if value != "ok" or not self.doc.tracks.dub}
+        self.timeline.refresh_clips()
+        clips = {c.segment.id: c for c in self.timeline.clips}
+        status.update({key: item.status for key, item in clips.items()})
         self.table.model_.set_tts_status(status)
+        self.segment_panel.set_clip(clips.get(self._selected_segment))
         self._update_count_label()
 
     def _refresh_choices(self) -> None:
@@ -1510,6 +1628,7 @@ class EditorPage(QtWidgets.QWidget):
 
     def _on_tracks_changed(self) -> None:
         self.mark_dirty("mix")
+        self.status_timer.start()
         self._sync_track_toggles()
         self.canvas.update()
         self.timeline.update()

@@ -35,6 +35,8 @@ def test_retry_button_restarts_render_without_repeating_implicit_mix(qapp, home,
 
     def run_step(pipeline, step, only_missing):
         calls.append(step)
+        if step == "mix":
+            (pipeline.ctx.store.cache_dir(doc.id) / "mix.wav").write_bytes(b"mixed")
         if step == "render" and calls.count("render") == 1:
             raise RuntimeError("Lỗi bộ mã hoá")
 

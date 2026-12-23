@@ -191,6 +191,11 @@ không tự chuyển phần cuối của một câu sang câu phụ đề kế t
   Dòng **Đang dùng: …** cho biết giá trị thực tế và nó lấy từ đâu.
 - **LLM cập nhật ngữ cảnh**: có thể dùng một LLM khác cho việc cập nhật ngữ cảnh, ví dụ dịch bằng Google nhưng
   cập nhật ngữ cảnh bằng Gemini.
+- **Tự rút gọn câu quá dài sau khi tạo giọng** mặc định tắt. Nếu muốn chạy tự động, bật tùy chọn này và
+  **Tự cập nhật ngữ cảnh sau mỗi video** trước khi dịch. Trong hàng đợi, chọn cả **Cập nhật ngữ cảnh** và
+  **Lồng tiếng**. Ứng dụng xin bản ngắn trong lượt cập nhật ngữ cảnh sẵn có, không gửi thêm chỉ dẫn chung
+  của project vào lượt này. Nếu dùng lại ngữ cảnh đã lưu, ứng dụng không gọi bù để xin bản ngắn.
+  Xem [điều kiện áp dụng và cách hoàn tác](#rút-gọn-câu-thoại).
 - **Chỉ dẫn thêm**: yêu cầu riêng cho LLM, ví dụ “giữ nguyên tên chiêu thức Hán Việt”.
 - **Lồng tiếng → Provider · giọng**, **Model Whisper**.
 
@@ -240,8 +245,9 @@ Có thể kéo các đường chia giữa các khung; kích thước được nh
 - Nhấp một câu để nhảy tới câu đó. **Nhấp đúp** vào ô Bắt đầu/Kết thúc/Câu gốc/Bản dịch để sửa trực tiếp
   (thời gian nhập dạng `0:09.10` hoặc `9.1`).
 - Ô tìm kiếm phía trên lọc theo câu gốc và bản dịch.
-- Cột **TTS**: `✓` đã có lồng tiếng, `—` chưa có, `cũ` (bản dịch hoặc giọng đã đổi, cần tạo lại),
-  `nhanh` (lồng tiếng phải tăng tốc hơn 1.35 lần mới vừa khung câu; nên rút gọn bản dịch).
+- Cột **TTS** hiển thị `✓` khi giọng vừa khung, `—` khi thiếu giọng và `cũ` khi cần tạo lại.
+  `nhanh` nghĩa là phát trên 1,35× nhưng vẫn vừa. `dài` nghĩa là bản thân câu vượt khung.
+  `trễ` nghĩa là câu bị đẩy lùi do câu trước. Nếu thấy `chồng`, kiểm tra mốc thời gian phụ đề.
 - Bản dịch trống hiện chữ đỏ.
 - **Chuột phải** để mở menu thao tác (chọn nhiều câu bằng Ctrl/Shift):
 
@@ -273,7 +279,7 @@ Có thể kéo các đường chia giữa các khung; kích thước được nh
 - Biểu tượng mắt/loa ở đầu track dùng để bật/tắt track đó (với layer là bật/tắt từng layer).
 - **Nhấp** vào thước đo để tua, **kéo** thước đo để lướt.
 - **Kéo khối phụ đề** để dời câu; **kéo mép khối** để đổi thời điểm bắt đầu/kết thúc. Khối layer kéo được tương tự.
-- Khối lồng tiếng có ghi `x1.30` là phải tăng tốc 1.3 lần; màu cam là tăng tốc nhiều.
+- Khối lồng tiếng ghi `x1.30` khi phát ở tốc độ 1,3×. Màu đỏ đánh dấu câu dài, màu cam báo trễ hoặc chồng mốc.
 - **Ctrl + lăn chuột** để phóng to/thu nhỏ, lăn chuột để cuộn ngang. **Vừa khung** để xem toàn bộ video.
 
 ### 7.5 Tab Câu
@@ -291,6 +297,26 @@ trong ngữ cảnh để dùng giọng riêng của nhân vật), **giọng riê
 
 **Thứ tự chọn giọng của một câu**: giọng riêng của câu > giọng của nhân vật (theo người nói) > giọng của video/project >
 giọng mặc định của provider.
+
+#### Rút gọn câu thoại
+
+1. Chọn bộ lọc **Câu cần rút gọn** để xem câu chưa khóa vẫn vượt khung trên 0,05 giây sau khi đã tính
+   khoảng nghỉ và giới hạn tăng tốc. Nếu đang xem câu bị trễ, nhấn **Tới câu gây trễ** để về nguyên nhân.
+2. Trong tab **Câu**, nhấn **Rút gọn…** hoặc nhấp phải vào một dòng. Sửa bản dịch và chọn **Tạo giọng thử**.
+   So sánh hai bản bằng nút nghe, thời lượng WAV, tốc độ phát và độ trễ của câu sau.
+3. Chọn **Áp dụng** để dùng ngay WAV vừa thử. Chọn **Hủy** để giữ nguyên bản đang dùng.
+   Nếu chủ động áp dụng một bản vẫn dài, cảnh báo sẽ còn hiển thị.
+4. Lọc **Đã rút gọn** và chọn **Hoàn tác rút gọn** để lấy lại bản dịch và WAV trước đó.
+   Mỗi câu lưu một bản trước, kể cả khi mở lại project. Cần giữ tệp WAV cũ, nội dung câu, mốc và giọng tương ứng.
+   Sau khi sửa hoặc hoàn tác, trộn và xuất lại để cập nhật video và SRT.
+
+Khi bật tự động, ứng dụng dùng bản ngắn dự phòng chỉ khi giọng thực tế vượt khung. Mỗi câu chưa khóa được
+thử tối đa một bản ngắn, trước bước trộn âm. Nếu thiếu phương án, giọng thử lỗi hoặc vẫn quá dài, ứng dụng
+giữ bản hiện tại và tiếp tục. Không cắt đuôi âm thanh hay sửa câu chỉ vì bị câu trước đẩy trễ.
+
+Rút gọn có thể tăng số token trong lượt cập nhật ngữ cảnh. Piper chạy cục bộ. TTS trực tuyến có thể tính phí
+cho từng giọng thử, kể cả khi bản thử không được dùng. Bộ kiểm tra cục bộ chỉ phát hiện được một số thay đổi
+về tên, số liệu và phủ định. Nên kiểm tra các câu quan trọng và khóa những câu cần giữ nguyên.
 
 ### 7.6 Tab Phụ đề
 
@@ -358,12 +384,30 @@ kế thừa. Đổi provider hoặc giọng TTS thì các câu chuyển sang tr�
 2. **Nhận dạng**: Whisper tạo câu thoại từ âm thanh. Nếu đã có phụ đề, chọn *Dùng file SRT có sẵn* ở tab Video
    rồi bấm Nhận dạng để nạp file.
 3. **Dịch** (tự cập nhật ngữ cảnh ngay sau đó): xem lại bảng câu, sửa những câu dịch chưa hay, khoá câu đã ưng ý.
-4. **Lồng tiếng**: xem cột TTS; câu `nhanh` thì rút gọn bản dịch rồi bấm *Lồng tiếng lại* cho câu đó.
+4. **Lồng tiếng**. Lọc **Câu cần rút gọn** để xem những câu còn quá dài sau khi tạo giọng.
 5. Chỉnh **phụ đề, layer, âm thanh**; nghe thử bằng chế độ *Nghe: bản trộn*; *Xuất thử 15 giây* để kiểm tra.
-6. **Xuất video** tạo video MP4 hoặc MKV cùng file `.srt` trong thư mục xuất của project.
+6. Bấm **QC** để kiểm tra, mở câu cần chỉnh và kiểm tra lại.
+7. **Xuất video** tạo video MP4 hoặc MKV cùng file `.srt` trong thư mục xuất của project.
 
 Mỗi bước được lưu lại (cache). Sửa một câu chỉ làm câu đó phải chạy lại; các bước sau được đánh dấu `cần chạy lại`
 (vạch cam) để bạn biết cần làm gì tiếp.
+
+### Kiểm tra trước khi xuất
+
+Trong **Editor**, nút **QC** bên cạnh bộ lọc câu kiểm tra tập đang mở. Trong **Project** hoặc **Hàng đợi**,
+chọn các tập rồi bấm **QC**. Nếu không chọn tập nào, ứng dụng kiểm tra toàn project đang mở.
+Khi chạy theo lô, bảng dùng cài đặt xuất chung của project nếu đã bật.
+
+- Lọc theo tập hoặc loại vấn đề để xem số lượng. Một câu có thể có nhiều cảnh báo.
+- Nhấp một dòng để mở đúng tập và câu. Bảng QC thu nhỏ để bạn chỉnh trong Editor.
+  Mở lại cửa sổ QC đã thu nhỏ và chọn **Kiểm tra lại cả lô** để giữ phạm vi ban đầu.
+- **Dừng xuất** báo vấn đề cần sửa ở tập đó. **Cảnh báo** cho phép xuất tiếp.
+  Nếu tắt lồng tiếng, bảng bỏ qua kiểm tra giọng. Tắt phụ đề trên hình vẫn tạo SRT khi xuất đầy đủ.
+- QC kiểm tra bản đang lưu, kể cả những câu còn chờ dịch hoặc tạo giọng. Kiểm tra từng WAV chạy nền,
+  không gửi câu tới API và không tạo lại âm thanh. Dung lượng chỉ là ước tính, đặc biệt khi dùng CRF/CQ.
+
+Khi xuất, ứng dụng tự kiểm tra nhanh và ghi kết quả vào nhật ký nếu có vấn đề.
+Khi thử lại bước xuất, ứng dụng trộn lại nếu đầu vào đã đổi hoặc bản trộn cũ không còn hợp lệ.
 
 ## 9. Hàng đợi
 
@@ -375,7 +419,7 @@ Lồng tiếng kiểm tra cả file mới và cache: voice gần im lặng hoặ
 được tạo lại tối đa 3 lần. Nếu vẫn không đạt, ứng dụng báo lỗi câu đó và giữ kết quả cũ;
 không đánh dấu hoàn thành. Kiểm tra này phát hiện thời lượng và năng lượng bất thường,
 không bảo đảm nhận biết mọi trường hợp TTS đọc sai hoặc thiếu một từ.
-Log trộn âm báo câu bị chồng tiếng; voice vượt cuối video sẽ chặn xuất để tránh cắt mất đuôi.
+Nhật ký trộn âm báo câu bị chồng tiếng. Nếu giọng vượt cuối video, bản xuất đầy đủ giữ khung hình cuối để phát hết lời.
 Hãy dịch gọn hoặc điều chỉnh tốc độ cho các câu được báo.
 
 Với video đã xử lý bằng phiên bản cũ, chạy một lượt mới từ **Nhận dạng → Dịch → Lồng tiếng → Trộn âm → Xuất video**

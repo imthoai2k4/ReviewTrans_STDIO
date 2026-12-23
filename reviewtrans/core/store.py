@@ -4,6 +4,7 @@ import json
 import re
 import shutil
 import threading
+from dataclasses import fields
 from pathlib import Path
 from typing import Callable
 
@@ -22,6 +23,7 @@ PROJECT_FILE = "project.json"
 CONTEXT_FILE = "context.json"
 VIDEO_FILE = "video.json"
 SEGMENTS_FILE = "segments.json"
+_SEGMENT_FIELDS = tuple(f.name for f in fields(Segment) if f.name != "shortening")
 
 _write_lock = threading.RLock()
 
@@ -150,8 +152,11 @@ class ProjectStore:
             self.save_context(updated)
             return updated
 
+    def output_folder(self, project: Project) -> Path:
+        return Path(project.output_dir) if project.output_dir else self.root / "output"
+
     def output_dir(self, project: Project) -> Path:
-        path = Path(project.output_dir) if project.output_dir else self.root / "output"
+        path = self.output_folder(project)
         path.mkdir(parents=True, exist_ok=True)
         return path
 
@@ -185,7 +190,22 @@ class ProjectStore:
         return [from_dict(Segment, item) for item in data if isinstance(item, dict)]
 
     def save_segments(self, video_id: str, segments: list[Segment]) -> None:
-        _write_json(self.video_dir(video_id) / SEGMENTS_FILE, [to_dict(s) for s in segments])
+        # Câu thông thường chỉ có các trường vô hướng. Không sao chép sâu cả lô
+        # sau từng nhóm TTS, chỉ chuyển phần lịch sử lồng nhau khi có.
+        rows = []
+        for s in segments:
+            row = {name: getattr(s, name) for name in _SEGMENT_FIELDS}
+            if s.shortening is not None:
+                row["shortening"] = to_dict(s.shortening)
+            rows.append(row)
+        _write_json(self.video_dir(video_id) / SEGMENTS_FILE, rows)
+
+    def save_if_unchanged(self, video_id: str, expected: list[Segment], updated: list[Segment]) -> bool:
+        with _write_lock:
+            if self.load_segments(video_id) != expected:
+                return False
+            self.save_segments(video_id, updated)
+            return True
 
     def add_video(self, project: Project, source_path: str, info=None) -> VideoDoc:
         source = Path(source_path)

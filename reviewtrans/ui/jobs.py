@@ -32,6 +32,11 @@ class FunctionThread(QtCore.QThread):
         self.fn = fn
         self.stop_event = threading.Event()
 
+    @QtCore.pyqtSlot()
+    def stop_and_wait(self) -> None:
+        self.stop_event.set()
+        self.wait()
+
     def run(self) -> None:
         try:
             if self.stop_event.is_set():

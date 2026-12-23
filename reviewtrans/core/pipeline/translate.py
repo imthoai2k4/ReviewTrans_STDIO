@@ -13,7 +13,7 @@ from ..models import ContextEpisode, Segment, VideoDoc, clone
 from ..providers import ProviderError
 from ..providers.translate import TranslateJob, Translator, create_translator
 from ..resolve import Resolved, resolve
-from . import RunContext
+from . import RunContext, shorten
 
 CONTEXT_REQUEST_TIMEOUT = 60
 CONTEXT_UPDATE_TIMEOUT = 120
@@ -131,10 +131,12 @@ def update_context(ctx: RunContext, doc: VideoDoc, segments: list[Segment], *, f
     fingerprint = context_fingerprint(segments, source_lang, ctx.project.target_language)
     parent = parent_fingerprint(base, doc.id, [v.id for v in ctx.project.videos])
     record = next((ep for ep in base.episodes if ep.video_id == doc.id), None)
-    if not force and record and record.fingerprint == fingerprint and record.parent_fingerprint == parent:
-        ctx.log("Ngữ cảnh của video không đổi; dùng phiên bản đã lưu.")
-        ctx.progress(100, "Ngữ cảnh đã cập nhật, không có nội dung mới")
-        return []
+    if not force and record and record.parent_fingerprint == parent:
+        if record.fingerprint == fingerprint or record.fingerprint == context_fingerprint(
+                shorten.context_inputs(segments), source_lang, ctx.project.target_language):
+            ctx.log("Ngữ cảnh của video không đổi; dùng phiên bản đã lưu.")
+            ctx.progress(100, "Ngữ cảnh đã cập nhật, không có nội dung mới")
+            return []
     llm = context_llm(ctx, doc)
     if llm is None:
         ctx.log("Bỏ qua cập nhật ngữ cảnh: cần một provider LLM (OpenAI/Gemini/Anthropic).")
@@ -142,11 +144,16 @@ def update_context(ctx: RunContext, doc: VideoDoc, segments: list[Segment], *, f
     ctx.progress(0, "Cập nhật ngữ cảnh project")
     before = context_before_video(base, doc.id, [v.id for v in ctx.project.videos])
     staged = clone(before)
+    windows = shorten.predict(ctx, doc, segments, before)
+    suggestions = {}
     changes: list[str] = []
     chunks = [segments[i:i + 600] for i in range(0, len(segments), 600)] or [[]]
     for index, chunk in enumerate(chunks):
         ctx.check_stop()
         prompt = build_update_prompt(staged, chunk, source_lang, ctx.project.target_language, doc.name)
+        requested = {s.id: windows[s.id] for s in chunk if s.id in windows} if windows else {}
+        if requested:
+            prompt += shorten.prompt_suffix(requested)
         if base.summary and not base.core_summary:
             prompt += (
                 "\n\nLEGACY SERIES MEMORY (may contain later episodes):\n" + base.summary
@@ -167,6 +174,8 @@ def update_context(ctx: RunContext, doc: VideoDoc, segments: list[Segment], *, f
                 raw = _complete_context(ctx, llm, prompt + "\n\nRepair your previous response. "
                     + str(exc) + " Return the complete corrected JSON. Shorten summaries by rewriting complete sentences, never by cutting characters.\nPREVIOUS RESPONSE:\n" + raw)
         changes.extend(merge_update(staged, data, doc.name, segments=chunk))
+        if requested:
+            suggestions.update(shorten.alternatives(data, requested))
         ctx.progress((index + 1) * 90 / len(chunks), f"Đã đọc ngữ cảnh {index + 1}/{len(chunks)} phần")
     ctx.check_stop()
     episode = ContextEpisode(doc.id, doc.name, fingerprint, before.summary, before.core_summary, staged.summary, staged.core_summary, parent)
@@ -186,7 +195,9 @@ def update_context(ctx: RunContext, doc: VideoDoc, segments: list[Segment], *, f
             combined.processed_videos.append(doc.id)
         return combined
 
-    ctx.store.update_context(commit)
+    committed = ctx.store.update_context(commit)
+    if ctx.project.auto_shorten and doc.tracks.dub:
+        shorten.remember(segments, suggestions, committed, ctx.project.target_language)
     ctx.context_changed()
     ctx.log("Ngữ cảnh: " + ("; ".join(changes) if changes else "không có thay đổi"))
     ctx.progress(100, "Đã cập nhật ngữ cảnh")

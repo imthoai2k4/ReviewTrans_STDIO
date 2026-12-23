@@ -21,31 +21,112 @@ class Clip:
     start: float
     tempo: float
     length: float  # thời lượng sau khi tăng tốc
+    slot_end: float
+    limit: float
+    delayed_by: int | None = None
+    timing_conflict: bool = False
+
+    @property
+    def delay(self) -> float:
+        return self.start - self.segment.start
+
+    @property
+    def needed(self) -> float:
+        return self.segment.tts_duration / max(0.1, self.slot_end - self.start)
+
+    @property
+    def excess(self) -> float:
+        return max(0.0, self.start + self.length - self.slot_end)
+
+    @property
+    def too_long(self) -> bool:
+        # Đo ở giờ bắt đầu gốc để không rút nhầm câu bị đẩy trễ.
+        return (not self.timing_conflict and self.segment.duration > 0 and
+                self.segment.tts_duration / self.limit > self.slot_end - self.segment.start + 0.05)
+
+    @property
+    def status(self) -> str:
+        if self.too_long:
+            return "long"
+        if self.delay > 0.05:
+            return "delayed"
+        if self.timing_conflict:
+            return "overlap"
+        return "fast" if self.tempo > 1.35 else "ok"
 
 
-def plan_clips(doc: VideoDoc, segments: list[Segment]) -> list[Clip]:
+def speech_windows(doc: VideoDoc, segments: list[Segment]):
+    """Mốc phụ đề không có giọng vẫn giới hạn khoảng nghỉ của câu trước."""
+    ordered = sorted(segments, key=lambda s: s.start)
+    for i, seg in enumerate(ordered):
+        following = ordered[i + 1].start if i + 1 < len(ordered) else doc.duration or seg.end
+        conflict = following < seg.end - 1e-6 or seg.start < 0 or seg.duration <= 0
+        if doc.audio.fit_mode == "natural":
+            # Không ép tốc độ. Chỉ rút khi giọng đè lên câu sau hoặc vượt video.
+            end = following
+        else:
+            end = max(seg.end, following) if doc.audio.use_gap else seg.end
+        yield seg, end, conflict
+
+
+def plan_clips(doc: VideoDoc, segments: list[Segment], *, omit: set[int] | None = None) -> list[Clip]:
     """Tính vị trí & hệ số tăng tốc của từng đoạn lồng tiếng (UI timeline cũng dùng)."""
-    ordered = sorted((s for s in segments if not s.tts_error and s.tts_file and s.tts_duration > 0), key=lambda s: s.start)
-    all_sorted = sorted(segments, key=lambda s: s.start)
-    next_start: dict[int, float] = {}
-    for current, following in zip(all_sorted, all_sorted[1:]):
-        next_start[id(current)] = following.start
     audio = doc.audio
     clips: list[Clip] = []
-    for seg in ordered:
-        slot_end = seg.end
-        if audio.use_gap:
-            slot_end = max(seg.end, next_start.get(id(seg), doc.duration or seg.end))
+    limit = max(1.0, audio.max_speed) if audio.fit_mode == "fit" else 1.0
+    for seg, slot_end, conflict in speech_windows(doc, segments):
+        if seg.tts_error or not seg.tts_file or not seg.tts_duration > 0 or (omit and seg.id in omit):
+            continue
         start = seg.start
+        cause = None
         if audio.fit_mode == "fit" and clips:
             previous = clips[-1]
             start = max(start, previous.start + previous.length)
+            if start > seg.start:
+                cause = previous.delayed_by if previous.delayed_by is not None else previous.segment.id
         slot = max(0.1, slot_end - start)
         tempo = 1.0
         if audio.fit_mode == "fit" and seg.tts_duration > slot:
-            tempo = min(max(1.0, audio.max_speed), seg.tts_duration / slot)
-        clips.append(Clip(seg, seg.tts_file, start, tempo, seg.tts_duration / tempo))
+            tempo = min(limit, seg.tts_duration / slot)
+        clips.append(Clip(seg, seg.tts_file, start, tempo, seg.tts_duration / tempo, slot_end, limit, cause, conflict))
+    if audio.fit_mode == "natural":
+        # Câu không có giọng không thể gây chồng âm khi phát tự nhiên.
+        for i, clip in enumerate(clips):
+            clip.slot_end = (clips[i + 1].start if i + 1 < len(clips)
+                             else doc.duration or clip.start + clip.length)
     return clips
+
+
+def _file_stamp(path: Path) -> tuple:
+    try:
+        st = path.stat()
+    except OSError:
+        return str(path), None
+    return str(path), st.st_ino, st.st_size, st.st_mtime_ns
+
+
+def _dub_key(ctx: RunContext, doc: VideoDoc, clips: list[Clip]) -> str:
+    folder = ctx.store.video_dir(doc.id) / "cache" / "tts"
+    digest = hashlib.sha256()
+    digest.update(repr((doc.duration, doc.audio.pitch)).encode())
+    for clip in clips:
+        ctx.check_stop()
+        item = (_file_stamp(folder / clip.file), clip.segment.tts_key, clip.start, clip.tempo, clip.length)
+        digest.update(repr(item).encode())
+    return digest.hexdigest()
+
+
+def mix_stamp(ctx: RunContext, doc: VideoDoc, segments: list[Segment]) -> str:
+    """Chỉ dùng lại bản trộn của chính lần chạy này khi đầu vào và mix.wav còn khớp."""
+    mix = ctx.store.video_dir(doc.id) / "cache" / "mix.wav"
+    if not mix.is_file():
+        return ""
+    tracks, audio = doc.tracks, doc.audio
+    bgm = _file_stamp(Path(audio.bgm_path)) if tracks.bgm and audio.bgm_path else None
+    dub = _dub_key(ctx, doc, plan_clips(doc, segments)) if tracks.dub else None
+    state = (_file_stamp(mix), _file_stamp(Path(doc.source_path)), doc.duration, doc.has_audio,
+             tracks.original_audio, audio, bgm, dub)
+    return hashlib.sha256(repr(state).encode()).hexdigest()
 
 
 def filter_script_args(work_dir: Path, name: str, graph: str) -> list[str]:
@@ -92,12 +173,7 @@ def build_dub_track(ctx: RunContext, doc: VideoDoc, clips: list[Clip]) -> Path |
     cache = ctx.store.cache_dir(doc.id)
     tts_dir = ctx.store.tts_dir(doc.id)
     duration = max(doc.duration, max(c.start + c.length for c in clips) + 0.5)
-    signature = hashlib.md5(
-        (
-            "|".join(f"{c.file}:{c.start:.3f}:{c.tempo:.4f}" for c in clips)
-            + f"|{duration:.2f}|{doc.audio.pitch:.2f}"
-        ).encode("utf-8")
-    ).hexdigest()
+    signature = _dub_key(ctx, doc, clips)
     # tên file theo nội dung → preview và job xuất có thể dùng chung, không ghi đè file đang được đọc
     dub = cache / f"dub_{signature[:12]}.wav"
     if dub.exists():
